@@ -250,34 +250,4 @@ export async function api<T>(path: string, session: CloudSession, options: Reque
   }
 }
 
-// Public guest mode is intentionally limited to report data. The matching
-// Supabase migration grants anon column-level SELECT only for these fields.
-export async function guestRead<T>(resource: 'expenses' | 'society_config'): Promise<T> {
-  if (!cloudConfigured || !supabaseUrl || !supabasePublishableKey) {
-    throw new Error(supabaseConfigError || 'Public guest access is not configured.');
-  }
-  const query = resource === 'expenses'
-    ? 'expenses?select=id,transaction_date,accounting_month,paid_by_block,vendor,category,amount_paise&order=transaction_date.desc'
-    : 'society_config?select=id,block_a_flats,block_b_flats,block_c_flats&id=eq.true&limit=1';
-  let response: Response;
-  try {
-    response = await fetch(`${supabaseUrl}/rest/v1/${query}`, {
-      method: 'GET',
-      headers: { apikey: supabasePublishableKey, Accept: 'application/json' },
-      credentials: 'omit', redirect: 'error', cache: 'no-store',
-    });
-  } catch {
-    throw new Error('Could not connect to the public report. Check your connection and try again.');
-  }
-  if (!response.ok) {
-    throw new Error(response.status === 401 || response.status === 403
-      ? 'Public guest reports are not enabled yet. Ask the administrator to apply the public guest-read migration.'
-      : 'The public report could not be loaded. Please try again later.');
-  }
-  const body = await response.text();
-  if (!body.trim()) return [] as T;
-  try { return JSON.parse(body) as T; }
-  catch { throw new Error('The public report returned an unreadable response. Please try again later.'); }
-}
-
 export type MemberRole = 'admin' | 'treasurer' | 'member';

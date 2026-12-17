@@ -1,3 +1,7 @@
+-- SUPERSEDED: do not apply this migration. It was replaced by a local-only
+-- guest UI preview; use 202612170005_revoke_public_guest_reports.sql to revoke
+-- anonymous report access if this migration was previously applied.
+--
 -- Explicitly public, read-only guest reports. Anyone with the project URL and
 -- publishable key can read all expense rows and the specified report columns.
 -- Notes, receipt paths, memberships, and audit tables remain unavailable to anon.
