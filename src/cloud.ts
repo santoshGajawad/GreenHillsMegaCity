@@ -24,8 +24,8 @@ function isValidSession(value: unknown): value is CloudSession {
   const session = value as Partial<CloudSession>;
   return typeof session.access_token === 'string' && session.access_token.length > 20 &&
     typeof session.refresh_token === 'string' && session.refresh_token.length > 20 &&
-    Number.isSafeInteger(session.expires_at) && Number(session.expires_at) > 0 &&
-    typeof session.user?.id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(session.user.id) &&
+    Number.isFinite(session.expires_at) && Number(session.expires_at) > 0 &&
+    typeof session.user?.id === 'string' && session.user.id.length > 0 &&
     (session.user.email === undefined || typeof session.user.email === 'string');
 }
 
@@ -89,7 +89,7 @@ function toSession(data: any): CloudSession {
     access_token: data.access_token,
     refresh_token: data.refresh_token,
     expires_at: Math.floor(Date.now() / 1000) + Number(data.expires_in || 3600),
-    user: { id: data.user?.id, email: data.user?.email },
+    user: { id: data.user?.id, email: typeof data.user?.email === 'string' ? data.user.email : undefined },
   };
   if (!isValidSession(session)) throw new Error('The authentication response was incomplete. Please sign in again.');
   return session;
@@ -143,7 +143,7 @@ export async function signIn(email: string, password: string) {
       access_token: data.session.access_token,
       refresh_token: data.session.refresh_token,
       expires_at: data.session.expires_at || Math.floor(Date.now() / 1000) + data.session.expires_in,
-      user: { id: data.user.id, email: data.user.email },
+      user: { id: data.user.id, email: typeof data.user.email === 'string' ? data.user.email : undefined },
     };
     if (!isValidSession(session)) throw new Error('The authentication response was incomplete.');
     return session;
