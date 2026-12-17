@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { readSheet } from 'read-excel-file/browser';
-import { api, cloudConfigured, cloudMode, readSession, refreshSession, saveSession, signIn, type CloudSession, type MemberRole } from './cloud';
+import { api, cloudConfigured, cloudMode, productionCloudMisconfigured, readSession, refreshSession, revokeSession, saveSession, signIn, supabaseConfigError, type CloudSession, type MemberRole } from './cloud';
 
 type Block = 'A' | 'B' | 'C';
 type Expense = { id: string; date: string; month: string; paidBy: Block; vendor: string; category: string; amount: number; notes: string };
@@ -12,6 +12,7 @@ type Settlement = { from: Block; to: Block; amount: number };
 type MonthReport = { month: string; total: number; entries: Expense[]; rows: PositionRow[]; settlements: Settlement[] };
 const DEFAULT_CONFIG: Config = { A: 70, B: 85, C: 60 };
 const STORAGE_KEY = 'society-finance-manager-v1';
+const localMode = !import.meta.env.PROD && !cloudMode;
 const blocks: Block[] = ['A', 'B', 'C'];
 const categories = ['Security', 'Electricity', 'Water', 'Staff Salary', 'Gardening', 'Housekeeping', 'Repairs & Maintenance', 'Other'];
 const money = (n: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(n);
@@ -34,6 +35,15 @@ function parseCsv(text: string): string[][] {
   if (quoted) throw new Error('The CSV contains an unclosed quoted field.');
   if (cell.length || row.length) { row.push(cell); rows.push(row); }
   return rows.filter(r => r.some(v => v.trim()));
+}
+function readTextFile(file: File): Promise<string> {
+  if (typeof file.text === 'function') return file.text();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(new Error('The selected file could not be read. Try saving it in Files or Downloads and select it again.'));
+    reader.readAsText(file, 'UTF-8');
+  });
 }
 function parseExpenseCsv(text: string): ExpenseImportRow[] {
   const [rawHeaders, ...records] = parseCsv(text);
@@ -69,7 +79,10 @@ function parseExpenseCsv(text: string): ExpenseImportRow[] {
     if (!blocks.includes(payer)) problems.push('Paid by block A, B, or C');
     if (!vendor) problems.push('Vendor / Payee');
     if (!category) problems.push('Category');
-    if (!/^\d+(\.\d{1,2})?$/.test(rawAmount) || !Number.isFinite(amount) || amount <= 0) problems.push('positive amount with at most 2 decimals');
+    if (!/^\d+(\.\d{1,2})?$/.test(rawAmount) || !Number.isFinite(amount) || amount <= 0 || !Number.isSafeInteger(Math.round(amount * 100))) problems.push('positive amount with at most 2 decimals');
+    if (vendor.length > 200) problems.push('Vendor / Payee up to 200 characters');
+    if (category.length > 100) problems.push('Category up to 100 characters');
+    if (notes.length > 2000) problems.push('Notes up to 2,000 characters');
     if (problems.length) { errors.push(`Row ${rowNo}: ${problems.join(', ')}`); return null; }
     return { date, month: date.slice(0, 7), paidBy: payer, vendor, category, amount, notes };
   });
@@ -125,7 +138,7 @@ function parseSocietyWorkbook(rows: unknown[][]): WorkbookImportResult {
     if (rawDebit === null || rawDebit === undefined || String(rawDebit).trim() === '') return;
     const amountText = String(rawDebit).replace(/,/g, "").replace(/^(?:INR|Rs\.?|\u20b9)\s*/i, "");
     const amount = Number(amountText);
-    if (!/^\d+(\.\d{1,2})?$/.test(amountText) || !Number.isFinite(amount) || amount <= 0) { skip('invalid or missing debit amount'); return; }
+    if (!/^\d+(\.\d{1,2})?$/.test(amountText) || !Number.isFinite(amount) || amount <= 0 || !Number.isSafeInteger(Math.round(amount * 100))) { skip('invalid or missing debit amount'); return; }
     const rawVendor = String(row[vendorCol] ?? '').trim();
     const rawCategory = categoryCol >= 0 ? String(row[categoryCol] ?? '').trim() : '';
     const rawDate = dateCol >= 0 ? row[dateCol] : null;
@@ -140,7 +153,10 @@ function parseSocietyWorkbook(rows: unknown[][]): WorkbookImportResult {
     const details = `${rawVendor} ${rawCategory}`;
     if (/(?:\bto\s*block\s*[ABC]\b|\bpaid\s+to\s+block\s*[ABC]\b|\bblock\s*[ABC]\s+(?:due|dues|excess|balance)\b)/i.test(details)) { skip('inter-block transfer or dues entry'); return; }
     const comments = commentsCol >= 0 ? String(row[commentsCol] ?? '').trim() : '';
-    result.entries.push({ date, month: date.slice(0, 7), paidBy: payer, vendor: rawVendor || 'Unspecified payee', category: rawCategory || 'Uncategorized', amount, notes: comments });
+    const vendor = rawVendor || 'Unspecified payee';
+    const category = rawCategory || 'Uncategorized';
+    if (vendor.length > 200 || category.length > 100 || comments.length > 2000) { skip('vendor, category, or notes exceed allowed text limits'); return; }
+    result.entries.push({ date, month: date.slice(0, 7), paidBy: payer, vendor, category, amount, notes: comments });
     if (!rawVendor) warn('source row has no payee; imported as Unspecified payee');
   });
   return result;
@@ -171,8 +187,10 @@ function App() {
   const [loginPassword, setLoginPassword] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
   const [configSaving, setConfigSaving] = useState(false);
-  const [expenses, setExpenses] = useState<Expense[]>(() => { try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch { return []; } });
-  const [config, setConfig] = useState<Config>(() => { try { return { ...DEFAULT_CONFIG, ...JSON.parse(localStorage.getItem('society-config-v1') || '{}') }; } catch { return DEFAULT_CONFIG; } });
+  const [importBusy, setImportBusy] = useState(false);
+  const [importMessage, setImportMessage] = useState('');
+  const [expenses, setExpenses] = useState<Expense[]>(() => { if (!localMode) return []; try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch { return []; } });
+  const [config, setConfig] = useState<Config>(() => { if (!localMode) return DEFAULT_CONFIG; try { return { ...DEFAULT_CONFIG, ...JSON.parse(localStorage.getItem('society-config-v1') || '{}') }; } catch { return DEFAULT_CONFIG; } });
   const [month, setMonth] = useState(currentMonth);
   const [tab, setTab] = useState<'dashboard' | 'payments' | 'reports' | 'consolidated' | 'settings'>('dashboard');
   const [selectedExportMonths, setSelectedExportMonths] = useState<string[]>([]);
@@ -182,8 +200,18 @@ function App() {
   const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
   const [error, setError] = useState('');
 
-  useEffect(() => { if (!cloudMode) localStorage.setItem(STORAGE_KEY, JSON.stringify(expenses)); }, [expenses]);
-  useEffect(() => { if (!cloudMode) localStorage.setItem('society-config-v1', JSON.stringify(config)); }, [config]);
+  useEffect(() => { if (localMode) localStorage.setItem(STORAGE_KEY, JSON.stringify(expenses)); }, [expenses]);
+  useEffect(() => { if (localMode) localStorage.setItem('society-config-v1', JSON.stringify(config)); }, [config]);
+
+  useEffect(() => {
+    const handleAuthRequired = () => {
+      setSession(null); setRole(null); setExpenses([]); setConfig(DEFAULT_CONFIG);
+      setEditingExpenseId(null); setCloudLoading(false);
+      setCloudError('Your sign-in session has expired. Please sign in again.');
+    };
+    window.addEventListener('green-hills-auth-required', handleAuthRequired);
+    return () => window.removeEventListener('green-hills-auth-required', handleAuthRequired);
+  }, []);
 
   useEffect(() => {
     if (!cloudMode || !cloudConfigured) return;
@@ -214,15 +242,45 @@ function App() {
     return () => { cancelled = true; };
   }, [session]);
 
+  useEffect(() => {
+    if (!cloudMode || !cloudConfigured || !session) return;
+    let cancelled = false;
+    const verifyMembership = async () => {
+      try {
+        const members = await api<{ role: MemberRole; active: boolean }[]>(`app_members?select=role,active&user_id=eq.${encodeURIComponent(session.user.id)}&limit=1`, session);
+        if (cancelled) return;
+        if (!members.length || !members[0].active) {
+          const activeSession = readSession() || session;
+          saveSession(null); void revokeSession(activeSession);
+          setSession(null); setRole(null); setExpenses([]); setConfig(DEFAULT_CONFIG);
+          setCloudError('This account no longer has active Green Hills membership. Contact the administrator.');
+          return;
+        }
+        setRole(members[0].role);
+      } catch {
+        // A transient network failure does not grant access; database RLS still guards every read and write.
+      }
+    };
+    const onFocus = () => { void verifyMembership(); };
+    const interval = window.setInterval(() => { void verifyMembership(); }, 120_000);
+    window.addEventListener('focus', onFocus);
+    return () => { cancelled = true; window.clearInterval(interval); window.removeEventListener('focus', onFocus); };
+  }, [session]);
+
   async function handleSignIn(event: React.FormEvent) {
     event.preventDefault(); setLoginBusy(true); setCloudLoading(true); setCloudError('');
     try { const next = await signIn(loginEmail.trim(), loginPassword); saveSession(next); setSession(next); setLoginPassword(''); }
-    catch (err) { setCloudError(err instanceof Error ? err.message : 'Sign-in failed.'); setCloudLoading(false); }
+    catch (err) { setCloudError(err instanceof Error ? err.message : 'Unable to sign in. Please try again.'); setLoginPassword(''); setCloudLoading(false); }
     finally { setLoginBusy(false); }
   }
-  function signOut() { saveSession(null); setSession(null); setRole(null); setExpenses([]); setConfig(DEFAULT_CONFIG); setCloudError(''); setCloudLoading(false); }
-  const canEditExpenses = !cloudConfigured || role === 'admin' || role === 'treasurer';
-  const canEditConfig = !cloudConfigured || role === 'admin';
+  function signOut() {
+    const activeSession = readSession() || session;
+    saveSession(null); setSession(null); setRole(null); setExpenses([]); setConfig(DEFAULT_CONFIG);
+    setEditingExpenseId(null); setCloudError(''); setCloudLoading(false);
+    void revokeSession(activeSession);
+  }
+  const canEditExpenses = localMode || (cloudConfigured && Boolean(session) && (role === 'admin' || role === 'treasurer'));
+  const canEditConfig = localMode || (cloudConfigured && Boolean(session) && role === 'admin');
 
   const monthExpenses = useMemo(() => expenses.filter(e => e.month === month), [expenses, month]);
   const totalFlats = blocks.reduce((s, b) => s + config[b], 0);
@@ -249,7 +307,7 @@ function App() {
     e.preventDefault(); setError('');
     if (!canEditExpenses) { setError('Your member account is read-only.'); return; }
     const amount = Number(form.amount);
-    if (!form.date || !form.vendor.trim() || !Number.isFinite(amount) || amount <= 0) { setError('Enter a date, vendor/payee and a valid amount greater than zero.'); return; }
+    if (!form.date || !/^\d{4}-\d{2}-\d{2}$/.test(form.date) || !form.vendor.trim() || form.vendor.trim().length > 200 || form.category.trim().length > 100 || form.notes.trim().length > 2000 || !/^\d+(?:\.\d{1,2})?$/.test(form.amount.trim()) || !Number.isFinite(amount) || amount <= 0 || !Number.isSafeInteger(Math.round(amount * 100))) { setError('Check the date, vendor (up to 200 characters), category (up to 100 characters), notes (up to 2,000 characters), and positive amount with up to 2 decimal places.'); return; }
     const entry: Expense = { id: editingExpenseId || crypto.randomUUID(), date: form.date, month: form.date.slice(0, 7), paidBy: form.paidBy, vendor: form.vendor.trim(), category: form.category, amount: Math.round(amount * 100) / 100, notes: form.notes.trim() };
     try {
       const payload = { transaction_date: entry.date, accounting_month: entry.month, paid_by_block: entry.paidBy, vendor: entry.vendor, category: entry.category, amount_paise: Math.round(entry.amount * 100), notes: entry.notes };
@@ -264,6 +322,7 @@ function App() {
     } catch (err) { setError(err instanceof Error ? err.message : 'Could not save expense to the shared ledger.'); }
   }
   async function removeExpense(id: string) {
+    if (!canEditExpenses) { alert('Your active member role does not allow expense changes.'); return; }
     try {
       if (cloudConfigured && session) {
         const deleted = await api<unknown[]>(`expenses?id=eq.${encodeURIComponent(id)}`, session, { method: 'DELETE', headers: { Prefer: 'return=representation' } });
@@ -274,16 +333,22 @@ function App() {
     } catch (err) { alert(err instanceof Error ? err.message : 'Could not delete expense.'); }
   }
   function editExpense(entry: Expense) {
+    if (!canEditExpenses) return;
     setEditingExpenseId(entry.id);
     setForm({ date: entry.date, paidBy: entry.paidBy, vendor: entry.vendor, category: entry.category, amount: entry.amount.toFixed(2), notes: entry.notes });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
   async function changeBlockCount(block: Block, count: number) {
-    const next = { ...config, [block]: Math.max(1, Number(count) || 1) };
+    const normalizedCount = Number.isFinite(count) ? Math.min(10000, Math.max(1, Math.trunc(count))) : 1;
+    const next = { ...config, [block]: normalizedCount };
     setConfig(next);
   }
   async function saveBlockConfig() {
     if (!cloudConfigured || !session) return;
+    if (!canEditConfig) { setCloudError('Only an active administrator can update block configuration.'); return; }
+    if (blocks.some(block => !Number.isInteger(config[block]) || config[block] < 1 || config[block] > 10000)) {
+      setCloudError('Each block must have between 1 and 10,000 flats.'); return;
+    }
     setConfigSaving(true); setCloudError('');
     try {
       const updated = await api<unknown[]>('society_config?id=eq.true', session, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ block_a_flats: config.A, block_b_flats: config.B, block_c_flats: config.C, updated_by: session.user.id }) });
@@ -316,19 +381,26 @@ function App() {
   async function importExpenses(file?: File) {
     if (!file) return;
     if (!canEditExpenses) { alert('Your member account is read-only.'); return; }
+    if (importBusy) return;
+    setImportBusy(true);
+    setImportMessage('');
     try {
+      if (!file.size) throw new Error('The selected file is empty.');
+      if (file.size > 15 * 1024 * 1024) throw new Error('For mobile reliability, choose a file smaller than 15 MB.');
+      const fileName = file.name.toLowerCase();
+      if (!fileName.endsWith('.xlsx') && !fileName.endsWith('.csv')) throw new Error('Choose an .xlsx workbook or .csv file. Older .xls files are not supported; save them as .xlsx or CSV first.');
       let imported: ExpenseImportRow[];
       let report = '';
-      if (file.name.toLowerCase().endsWith('.xlsx')) {
+      if (fileName.endsWith('.xlsx')) {
         const result = parseSocietyWorkbook(await readSheet(file));
         imported = result.entries;
         const skippedCount = Object.values(result.skipped).reduce((sum, count) => sum + count, 0);
         const skipped = Object.entries(result.skipped).map(([reason, count]) => "- " + count + " " + reason).join(String.fromCharCode(10));
         const warnings = Object.entries(result.warnings).map(([reason, count]) => "- " + count + " " + reason).join(String.fromCharCode(10));
         report = [skippedCount ? `Excluded debit rows (${skippedCount}):\n${skipped}` : '', result.incomeRows ? `Ignored income/credit rows: ${result.incomeRows}` : '', warnings ? `Review after import:\n${warnings}` : ''].filter(Boolean).join('\n\n');
-        if (!imported.length) { alert(`No common expense rows could be imported.${report ? `\n\n${report}` : ''}`); return; }
+        if (!imported.length) { setImportMessage(`No common expense rows could be imported.${report ? `\n\n${report}` : ''}`); return; }
       } else {
-        imported = parseExpenseCsv(await file.text());
+        imported = parseExpenseCsv(await readTextFile(file));
       }
       const prompt = `Import ${imported.length} expense row${imported.length === 1 ? '' : 's'} from ${file.name}? Existing entries will be kept.${report ? `\n\n${report}` : ''}`;
       if (!confirm(prompt)) return;
@@ -338,10 +410,10 @@ function App() {
       }
       setExpenses(prev => [...entries, ...prev]);
       setMonth(entries[0].month);
-      alert(`Imported ${entries.length} expenses successfully.${report ? `\n\n${report}` : ''}`);
+      setImportMessage(`Imported ${entries.length} expenses successfully.${report ? `\n\n${report}` : ''}`);
     } catch (error) {
-      alert(`Could not import file:\n${error instanceof Error ? error.message : 'Invalid spreadsheet or CSV file.'}`);
-    }
+      setImportMessage(`Could not import file: ${error instanceof Error ? error.message : 'Invalid spreadsheet or CSV file.'}`);
+    } finally { setImportBusy(false); }
   }
   function backup() {
     const blob = new Blob([JSON.stringify({ version: 1, config, expenses }, null, 2)], { type: 'application/json' });
@@ -352,9 +424,10 @@ function App() {
     if (!file) return; const reader = new FileReader(); reader.onload = () => { try { const data = JSON.parse(String(reader.result)); if (!Array.isArray(data.expenses) || !data.config) throw new Error('Invalid backup'); setExpenses(data.expenses); setConfig({ ...DEFAULT_CONFIG, ...data.config }); alert('Backup restored.'); } catch { alert('Could not restore: invalid backup file.'); } }; reader.readAsText(file);
   }
 
-  if (cloudMode && !cloudConfigured) return <div className="auth-screen"><section className="auth-card"><div className="brand-mark auth-mark">GH</div><p className="eyebrow">GREEN HILLS MEGA CITY</p><h1>Hosting setup required</h1><p className="muted">Shared mode is enabled, but the Supabase project URL or publishable key is missing from this deployment's environment variables.</p></section></div>;
+  if (productionCloudMisconfigured) return <div className="auth-screen"><section className="auth-card"><div className="brand-mark auth-mark">GH</div><p className="eyebrow">GREEN HILLS MEGA CITY</p><h1>Secure hosting setup required</h1><p className="muted">This production build is not configured for authenticated shared access. Local browser mode is disabled here. Configure VITE_APP_MODE=cloud and valid Supabase project credentials in the hosting environment.</p></section></div>;
+  if (cloudMode && !cloudConfigured) return <div className="auth-screen"><section className="auth-card"><div className="brand-mark auth-mark">GH</div><p className="eyebrow">GREEN HILLS MEGA CITY</p><h1>Hosting setup required</h1><p className="muted">{supabaseConfigError || 'Shared mode is enabled, but the Supabase settings are missing or invalid.'}</p></section></div>;
   if (cloudMode && cloudLoading) return <div className="auth-screen"><section className="auth-card"><div className="brand-mark auth-mark">GH</div><p className="eyebrow">GREEN HILLS MEGA CITY</p><h1>Loading shared ledger</h1><p className="muted">Checking your membership and loading the society's shared expenses.</p></section></div>;
-  if (cloudMode && !session) return <div className="auth-screen"><form className="auth-card" onSubmit={handleSignIn}><div className="brand-mark auth-mark">GH</div><p className="eyebrow">GREEN HILLS MEGA CITY</p><h1>Member sign in</h1><p className="muted">Sign in to view the shared society finance reports.</p><label>Email<input type="email" autoComplete="username" value={loginEmail} onChange={e => setLoginEmail(e.target.value)} required/></label><label>Password<input type="password" autoComplete="current-password" value={loginPassword} onChange={e => setLoginPassword(e.target.value)} required/></label>{cloudError && <p className="error">{cloudError}</p>}<button className="primary" type="submit" disabled={loginBusy}>{loginBusy ? 'Signing in…' : 'Sign in'}</button><small>Accounts are invitation-only. Contact the society administrator for access.</small></form></div>;
+  if (cloudMode && !session) return <div className="auth-screen"><form className="auth-card" onSubmit={handleSignIn}><div className="brand-mark auth-mark">GH</div><p className="eyebrow">GREEN HILLS MEGA CITY</p><h1>Member sign in</h1><p className="muted">Sign in to view the shared society finance reports.</p><label>Email<input type="email" autoComplete="username" maxLength={254} autoCapitalize="none" spellCheck={false} value={loginEmail} onChange={e => setLoginEmail(e.target.value)} required/></label><label>Password<input type="password" autoComplete="current-password" maxLength={256} value={loginPassword} onChange={e => setLoginPassword(e.target.value)} required/></label>{cloudError && <p className="error">{cloudError}</p>}<button className="primary" type="submit" disabled={loginBusy}>{loginBusy ? 'Signing inâ€¦' : 'Sign in'}</button><small>Accounts are invitation-only. Contact the society administrator for access.</small></form></div>;
   if (cloudMode && session && !role) return <div className="auth-screen"><section className="auth-card"><div className="brand-mark auth-mark">GH</div><p className="eyebrow">GREEN HILLS MEGA CITY</p><h1>{cloudError.includes('membership') || cloudError.includes('active Green Hills') ? 'Membership required' : 'Could not load the shared ledger'}</h1><p className="muted">{cloudError || 'This account is not assigned an active society role.'}</p><button className="secondary" onClick={signOut}>Sign out</button></section></div>;
 
   return <div className="app-shell">
@@ -362,7 +435,7 @@ function App() {
       <nav aria-label="Main navigation">
       {(['dashboard','payments','reports','consolidated','settings'] as const).map(t => <button key={t} className={`nav-button ${tab === t ? 'active' : ''}`} onClick={() => setTab(t)}><span className="nav-icon" aria-hidden="true">{({dashboard:"D",payments:"+",reports:"R",consolidated:"C",settings:"S"})[t]}</span>{({dashboard:'Dashboard',payments:'Payments & expenses',reports:'Reports & settlement',consolidated:'Consolidated reports',settings:'Settings & backup'})[t]}</button>)}
       </nav>
-      <div className="sidebar-bottom"><span className="dot"/> {cloudConfigured ? `Shared ledger · ${role}` : 'Local development version'}<small>{cloudConfigured ? session?.user.email : 'Data stored in this browser'}</small>{cloudConfigured && <button className="signout-button" onClick={signOut}>Sign out</button>}</div>
+      <div className="sidebar-bottom"><span className="dot"/> {cloudConfigured ? `Shared ledger Â· ${role}` : 'Local development version'}<small>{cloudConfigured ? session?.user.email : 'Data stored in this browser'}</small>{cloudConfigured && <button className="signout-button" onClick={signOut}>Sign out</button>}</div>
     </aside>
     <main className="main"><header className="topbar"><div><div className="eyebrow">GREEN HILLS MEGA CITY</div><h1>{({dashboard:'Dashboard',payments:'Payments & expenses',reports:'Reports & settlement',consolidated:'Consolidated reports',settings:'Settings & backup'})[tab]}</h1></div>{tab !== "consolidated" && <label className="month-picker">REPORTING MONTH<input type="month" value={month} onChange={e => setMonth(e.target.value)}/></label>}</header>
       {tab === 'dashboard' && <>
@@ -372,11 +445,11 @@ function App() {
         <Panel title="Settlement guidance" subtitle="Suggested transfers to balance this month's common expenses"><SettlementList items={settlements}/></Panel>
       </>}
       {cloudError && <div className="cloud-banner" role="alert">{cloudError}</div>}
-      {tab === 'payments' && <>{canEditExpenses && <Panel title="Import expenses from Excel or CSV" subtitle="Upload an .xlsx workbook or CSV expense register to add multiple entries at once"><div className="import-actions"><label className="file-button">Choose expense file<input type="file" accept=".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={e => { importExpenses(e.target.files?.[0]); e.currentTarget.value = ''; }}/></label><button className="secondary" type="button" onClick={downloadImportTemplate}>Download CSV template</button><p className="muted">CSV requires Date, Paid by block (A/B/C), Vendor / Payee, Category, Amount (INR), and optional Notes. Excel workbooks matching the Green Hills expense register are supported. Income and inter-block dues are excluded and shown for review. Existing expenses are kept.</p></div></Panel>}{!canEditExpenses && <div className="readonly-banner">You have read-only access. A treasurer or administrator manages expense entries.</div>}<div className="content-grid">{canEditExpenses && <Panel title={editingExpenseId ? "Edit payment / expense" : "Add a payment / expense"} subtitle={editingExpenseId ? "Update this expense. The change is audit logged." : "Record a common expense paid by one of the blocks"}><form className="expense-form" onSubmit={addExpense}><label>Date<input type="date" value={form.date} onChange={e => setForm({...form,date:e.target.value})} required/></label><label>Paid by block<select value={form.paidBy} onChange={e => setForm({...form,paidBy:e.target.value as Block})}>{blocks.map(b=><option key={b} value={b}>Block {b}</option>)}</select></label><label>Vendor / payee<input value={form.vendor} onChange={e => setForm({...form,vendor:e.target.value})} placeholder="e.g. Electricity board" required/></label><label>Expense category<select value={form.category} onChange={e => setForm({...form,category:e.target.value})}>{categories.map(c=><option key={c}>{c}</option>)}</select></label><label>Amount (INR)<input type="number" min="0.01" step="0.01" value={form.amount} onChange={e => setForm({...form,amount:e.target.value})} placeholder="0.00" required/></label><label>Notes (optional)<textarea value={form.notes} onChange={e => setForm({...form,notes:e.target.value})} placeholder="Bill reference or additional details" rows={3}/></label>{error && <p className="error">{error}</p>}<div className="form-actions"><button className="primary" type="submit">{editingExpenseId ? "Save changes" : "Save expense"}</button>{editingExpenseId && <button className="secondary" type="button" onClick={()=>{setEditingExpenseId(null);setForm({...form,vendor:"",amount:"",notes:""});}}>Cancel edit</button>}</div></form></Panel>}
+      {tab === 'payments' && <>{canEditExpenses && <Panel title="Import expenses from Excel or CSV" subtitle="Upload an .xlsx workbook or CSV expense register to add multiple entries at once"><div className="import-actions"><label className="file-button">Choose .xlsx or .csv file<input aria-label="Choose an Excel workbook or CSV expense file" type="file" accept=".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={importBusy} onChange={e => { void importExpenses(e.target.files?.[0]); e.currentTarget.value = ''; }}/></label><button className="secondary" type="button" onClick={downloadImportTemplate}>Download CSV template</button><p className="muted">CSV requires Date, Paid by block (A/B/C), Vendor / Payee, Category, Amount (INR), and optional Notes. Excel workbooks matching the Green Hills expense register are supported. Income and inter-block dues are excluded and shown for review. Existing expenses are kept. On your phone, choose Files or Downloads when prompted.</p><p className="import-status" role="status" aria-live="polite">{importBusy ? "Reading and importing file…" : importMessage}</p></div></Panel>}{!canEditExpenses && <div className="readonly-banner">You have read-only access. A treasurer or administrator manages expense entries.</div>}<div className="content-grid">{canEditExpenses && <Panel title={editingExpenseId ? "Edit payment / expense" : "Add a payment / expense"} subtitle={editingExpenseId ? "Update this expense. The change is audit logged." : "Record a common expense paid by one of the blocks"}><form className="expense-form" onSubmit={addExpense}><label>Date<input type="date" value={form.date} onChange={e => setForm({...form,date:e.target.value})} required/></label><label>Paid by block<select value={form.paidBy} onChange={e => setForm({...form,paidBy:e.target.value as Block})}>{blocks.map(b=><option key={b} value={b}>Block {b}</option>)}</select></label><label>Vendor / payee<input maxLength={200} value={form.vendor} onChange={e => setForm({...form,vendor:e.target.value})} placeholder="e.g. Electricity board" required/></label><label>Expense category<select value={form.category} onChange={e => setForm({...form,category:e.target.value})}>{categories.map(c=><option key={c}>{c}</option>)}</select></label><label>Amount (INR)<input type="number" min="0.01" step="0.01" value={form.amount} onChange={e => setForm({...form,amount:e.target.value})} placeholder="0.00" required/></label><label>Notes (optional)<textarea value={form.notes} onChange={e => setForm({...form,notes:e.target.value})} placeholder="Bill reference or additional details" maxLength={2000} rows={3}/></label>{error && <p className="error">{error}</p>}<div className="form-actions"><button className="primary" type="submit">{editingExpenseId ? "Save changes" : "Save expense"}</button>{editingExpenseId && <button className="secondary" type="button" onClick={()=>{setEditingExpenseId(null);setForm({...form,vendor:"",amount:"",notes:""});}}>Cancel edit</button>}</div></form></Panel>}
         <Panel title={`${monthLabel(month)} entries`} subtitle="All expenses recorded for the selected month"><div className="table-wrap"><table><thead><tr><th>Date</th><th>Paid by</th><th>Vendor / payee</th><th>Category</th><th>Amount</th><th></th></tr></thead><tbody>{monthExpenses.length ? monthExpenses.map(e=><tr key={e.id}><td>{e.date}</td><td><BlockTag block={e.paidBy}/></td><td>{e.vendor}{e.notes && <small>{e.notes}</small>}</td><td>{e.category}</td><td>{money(e.amount)}</td><td>{canEditExpenses && <div className="row-actions"><button className="text-button" type="button" onClick={()=>editExpense(e)}>Edit</button><button className="icon-button" title="Delete entry" aria-label="Delete expense" onClick={()=>{if(confirm("Delete this expense entry? The change will be recorded in the audit history.")) removeExpense(e.id);}}>X</button></div>}</td></tr>) : <tr><td colSpan={6} className="empty">No expenses recorded for this month.</td></tr>}</tbody></table></div></Panel></div></>}
       {tab === 'reports' && <><div className="report-actions"><div><h2>{monthLabel(month)} report</h2><p>Block-wise allocation, payments, excess and settlement.</p></div><button className="secondary" onClick={exportCsv}>Export selected month CSV</button></div><Panel title="Monthly block-wise report" subtitle={`Total common expenses: ${money(total)} | Allocation based on ${totalFlats} flats`}><div className="table-wrap"><table><thead><tr><th>Block</th><th>Flat count</th><th>Allocation %</th><th>Expense share</th><th>Paid amount</th><th>Excess / shortfall</th><th>Status</th></tr></thead><tbody>{rows.map(r=><tr key={r.block}><td><BlockTag block={r.block}/></td><td>{r.flats}</td><td>{totalFlats ? (r.flats/totalFlats*100).toFixed(2)+'%' : '--'}</td><td>{money(r.share)}</td><td>{money(r.paid)}</td><td className={r.net>=0?'positive':'negative'}>{r.net >= 0 ? '+' : '-'}{money(Math.abs(r.net))}</td><td><span className={`status ${r.net>=-.005?'credit':'due'}`}>{r.net>=-.005?'Receivable':'Payable'}</span></td></tr>)}</tbody></table></div></Panel><Panel title="Who pays whom?" subtitle="Suggested settlement transfers for the selected month"><SettlementList items={settlements}/></Panel><Panel title="Expense details" subtitle="Line-item audit trail"><div className="table-wrap"><table><thead><tr><th>Date</th><th>Block paid</th><th>Vendor</th><th>Category</th><th>Amount</th></tr></thead><tbody>{monthExpenses.length?monthExpenses.map(e=><tr key={e.id}><td>{e.date}</td><td>Block {e.paidBy}</td><td>{e.vendor}</td><td>{e.category}</td><td>{money(e.amount)}</td></tr>):<tr><td colSpan={5} className="empty">No data for this month.</td></tr>}</tbody></table></div></Panel></>}
       {tab === 'consolidated' && <ConsolidatedPage reports={monthReports} months={availableMonths} config={config} fromMonth={consolidatedFromMonth || availableMonths[availableMonths.length - 1] || ''} toMonth={consolidatedToMonth || availableMonths[0] || ''} onFromMonthChange={value => { setConsolidatedFromMonth(value); const end = consolidatedToMonth || availableMonths[0] || ''; if (end && value > end) setConsolidatedToMonth(value); }} onToMonthChange={value => { setConsolidatedToMonth(value); const start = consolidatedFromMonth || availableMonths[availableMonths.length - 1] || ''; if (start && value < start) setConsolidatedFromMonth(value); }} onShowAllMonths={() => { setConsolidatedFromMonth(''); setConsolidatedToMonth(''); }} selectedMonths={selectedExportMonths} onToggleMonth={m => setSelectedExportMonths(prev => prev.includes(m) ? prev.filter(x => x !== m) : [...prev, m])} onSelectAll={() => setSelectedExportMonths(availableMonths)} onClearSelection={() => setSelectedExportMonths([])} onExportAll={exportAllMonthsCsv} onExportSelected={exportSelectedMonthsCsv} />}
-      {tab === 'settings' && <div className="content-grid"><Panel title="Block configuration" subtitle={canEditConfig ? 'Update flat counts for the whole society' : 'Only an administrator can change block configuration'}><div className="settings-form">{blocks.map(b=><label key={b}>Block {b}: number of flats<input type="number" min="1" value={config[b]} disabled={!canEditConfig} onChange={e=>changeBlockCount(b,Number(e.target.value))}/></label>)}<div className="total-line">Total flats <strong>{totalFlats}</strong></div>{canEditConfig && cloudConfigured && <button className="primary" type="button" disabled={configSaving} onClick={saveBlockConfig}>{configSaving ? 'Saving…' : 'Save block counts'}</button>}<p className="muted">Changing flat counts recalculates allocation percentages for all months. Existing expense entries are retained.</p></div></Panel><Panel title="Data backup" subtitle={cloudMode ? 'Download a copy of the shared society ledger' : 'Keep a copy of your local accounting data'}><div className="backup-actions"><button className="primary" onClick={backup}>Download full JSON backup</button>{!cloudMode && <><label className="file-button">Restore JSON backup<input type="file" accept="application/json" onChange={e=>restore(e.target.files?.[0])}/></label><button className="secondary" onClick={()=>{if(confirm('Delete all expense entries from this browser? Download a backup first.')) setExpenses([]);}}>Clear all expense data</button></> }<p className="muted">{cloudMode ? 'Shared data is stored in the society database. Database permissions control each member’s access; use provider backups plus periodic exports.' : 'This starter version stores information in the current browser only. Export backups regularly.'}</p></div></Panel></div>}
+      {tab === 'settings' && <div className="content-grid"><Panel title="Block configuration" subtitle={canEditConfig ? 'Update flat counts for the whole society' : 'Only an administrator can change block configuration'}><div className="settings-form">{blocks.map(b=><label key={b}>Block {b}: number of flats<input type="number" min="1" max="10000" step="1" value={config[b]} disabled={!canEditConfig} onChange={e=>changeBlockCount(b,Number(e.target.value))}/></label>)}<div className="total-line">Total flats <strong>{totalFlats}</strong></div>{canEditConfig && cloudConfigured && <button className="primary" type="button" disabled={configSaving} onClick={saveBlockConfig}>{configSaving ? 'Savingâ€¦' : 'Save block counts'}</button>}<p className="muted">Changing flat counts recalculates allocation percentages for all months. Existing expense entries are retained.</p></div></Panel><Panel title="Data backup" subtitle={cloudMode ? 'Download a copy of the shared society ledger' : 'Keep a copy of your local accounting data'}><div className="backup-actions"><button className="primary" onClick={backup}>Download full JSON backup</button>{!cloudMode && <><label className="file-button">Restore JSON backup<input type="file" accept="application/json" onChange={e=>restore(e.target.files?.[0])}/></label><button className="secondary" onClick={()=>{if(confirm('Delete all expense entries from this browser? Download a backup first.')) setExpenses([]);}}>Clear all expense data</button></> }<p className="muted">{cloudMode ? 'Shared data is stored in the society database. Database permissions control each memberâ€™s access; use provider backups plus periodic exports.' : 'This starter version stores information in the current browser only. Export backups regularly.'}</p></div></Panel></div>}
       <footer>Green Hills Mega City Finance Manager | {cloudConfigured ? 'Shared member portal' : 'Local browser app'} | Verify figures before transfers.</footer>
     </main>
   </div>;
