@@ -5,7 +5,7 @@
 The application has two modes:
 
 - **Local mode:** data is stored only in the current browser profile on this computer. It is not shared with other members. Use JSON backup regularly.
-- **Hosted mode:** invited members sign in; Supabase verifies their roles. Expenses are stored only in that browser and do not sync. Guest preview shows the interface without loading or saving expense records.
+- **Hosted mode:** invited members sign in; Supabase verifies their roles. Expenses are stored only in that browser and do not sync. Guest mode can upload an expense file and view its reports using a separate browser-only guest ledger.
 
 The hosted portal is not active until the provider setup in [DEPLOYMENT.md](../DEPLOYMENT.md) is complete. Do not use a local URL such as `127.0.0.1:5173` as the member link; it works only on the computer running the app.
 
@@ -16,7 +16,7 @@ In hosted mode, accounts are invitation-only:
 - **Member:** view the ledger, dashboards, and reports; export records.
 - **Treasurer:** member access plus add, edit, import, and delete expenses.
 - **Admin:** treasurer access plus change block flat counts.
-- **Guest:** no account required; read-only preview of the dashboard, payments, reports, consolidated reports, and settings. The preview contains no live expenses and does not access or save database data.
+- **Guest:** no account required; can upload an Excel or CSV expense file and view dashboard and reports. Guest uploads are saved in a separate ledger in this browser only. Guests cannot manually add, edit, or delete individual rows, and no expense records are sent to Supabase.
 
 If you can sign in but see a membership message, ask the administrator to add your account to the society and assign a role. The app currently has no self-signup, password-reset, MFA, or in-app role-management screen. Sign out using the button at the bottom of the left navigation.
 
@@ -54,7 +54,7 @@ Select the **X** beside the entry and confirm. Deletion affects only this browse
 
 ## 5. Import expenses from Excel or CSV
 
-Import is available to local users and hosted treasurers/admins.
+Import is available to local users, hosted treasurers/admins, and guests. In guest mode, the uploaded file replaces the guest-only browser ledger and never changes member data.
 
 1. Open **Payments & expenses** and select **Choose expense file**.
 2. Choose a supported `.xlsx` workbook in the Green Hills expense-register format or a CSV file.
