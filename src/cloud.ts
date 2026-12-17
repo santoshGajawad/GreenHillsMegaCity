@@ -22,7 +22,7 @@ function isValidSession(value: unknown): value is CloudSession {
   if (!value || typeof value !== 'object') return false;
   const session = value as Partial<CloudSession>;
   return typeof session.access_token === 'string' && session.access_token.length > 20 &&
-    typeof session.refresh_token === 'string' && session.refresh_token.length > 20 &&
+    typeof session.refresh_token === 'string' && session.refresh_token.length > 0 &&
     Number.isFinite(session.expires_at) && Number(session.expires_at) > 0 &&
     typeof session.user?.id === 'string' && session.user.id.length > 0 &&
     (session.user.email === undefined || typeof session.user.email === 'string');
@@ -105,7 +105,7 @@ function toSession(data: any): CloudSession {
     const user = fields.user as Record<string, unknown> | undefined;
     const missing = [
       !(typeof fields.access_token === 'string' && fields.access_token.length > 20) && 'access token',
-      !(typeof fields.refresh_token === 'string' && fields.refresh_token.length > 20) && 'refresh token',
+      !(typeof fields.refresh_token === 'string' && fields.refresh_token.length > 0) && 'refresh token',
       !(typeof user?.id === 'string' && user.id.length > 0) && 'user ID',
     ].filter(Boolean);
     // Log only shape metadata; authentication tokens and account details are sensitive.
@@ -113,7 +113,7 @@ function toSession(data: any): CloudSession {
       responseFields: data && typeof data === 'object' ? Object.keys(data) : [],
       sessionFields: authSession && typeof authSession === 'object' ? Object.keys(authSession) : [],
       hasAccessToken: typeof fields.access_token === 'string' && fields.access_token.length > 20,
-      hasRefreshToken: typeof fields.refresh_token === 'string' && fields.refresh_token.length > 20,
+      hasRefreshToken: typeof fields.refresh_token === 'string' && fields.refresh_token.length > 0,
       hasUserId: typeof user?.id === 'string' && user.id.length > 0,
     });
     throw new Error(`AUTH_SESSION_FIELDS_MISSING:${missing.join(', ') || 'unknown fields'}`);
