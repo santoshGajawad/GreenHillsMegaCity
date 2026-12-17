@@ -30,5 +30,5 @@
 If the society later wants to track actual settlement payments, keep them separate from the calculated settlement suggestions. Store payment date, payer block, receiver block, amount, reference, and status. Never alter the original expense ledger to represent a transfer.
 
 ## Persistence
-- Local MVP: browser localStorage only, with JSON export/import.
-- Production: relational database (PostgreSQL or SQLite for a single-server deployment), migrations, backups, authentication, authorization, and audit log.
+- Expense transactions and calculated reports: browser localStorage only, with JSON export/import. Expense rows are never sent to Supabase and do not synchronize across browsers or members.
+- Supabase continues to provide authentication, member roles, shared block configuration, and private receipt file storage. Existing database expense/audit rows are preserved but revoked from browser API roles; they are not imported into local storage.

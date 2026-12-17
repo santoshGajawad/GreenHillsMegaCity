@@ -1,11 +1,11 @@
-# Green Hills Mega City Finance Manager — User Guide
+# Green Hills Mega City Finance Manager - User Guide
 
 ## 1. Before you start
 
 The application has two modes:
 
 - **Local mode:** data is stored only in the current browser profile on this computer. It is not shared with other members. Use JSON backup regularly.
-- **Hosted mode:** after a society administrator deploys and configures the portal, invited members sign in and use the shared ledger. Access depends on the assigned role. Guest preview shows the interface with no live expense data and makes no database requests.
+- **Hosted mode:** invited members sign in; Supabase verifies their roles. Expenses are stored only in that browser and do not sync. Guest preview shows the interface without loading or saving expense records.
 
 The hosted portal is not active until the provider setup in [DEPLOYMENT.md](../DEPLOYMENT.md) is complete. Do not use a local URL such as `127.0.0.1:5173` as the member link; it works only on the computer running the app.
 
@@ -31,7 +31,7 @@ A positive net position is receivable (the block paid more than its share). A ne
 
 ## 4. Record or edit an expense
 
-These controls are available to treasurers/admins in hosted mode and to anyone using the local prototype.
+These controls are available to treasurers/admins in hosted mode and to anyone using local mode. In hosted mode, expense records remain in the current browser.
 
 ### Add an expense
 
@@ -46,11 +46,11 @@ These controls are available to treasurers/admins in hosted mode and to anyone u
 2. Select **Edit** beside it. The entry details appear in the form.
 3. Make corrections and select **Save changes**, or choose **Cancel edit**.
 
-In hosted mode, each edit is recorded in the database audit history.
+Expense edits are stored in the current browser and are not written to the Supabase expense audit table.
 
 ### Delete an expense
 
-Select the **X** beside the entry and confirm. Hosted deletions are recorded in the audit history. In local mode, deletion cannot be recovered unless you have a backup.
+Select the **X** beside the entry and confirm. Deletion affects only this browser and cannot be recovered unless you have a backup.
 
 ## 5. Import expenses from Excel or CSV
 
@@ -87,7 +87,7 @@ Open **Settings & backup** to see current flat counts. Only an administrator can
 ## 8. Backups
 
 - **Local mode:** use **Download full JSON backup** to save expenses and block configuration. **Restore JSON backup** replaces current local data; verify the file before restoring. **Clear all expense data** is destructive and asks for confirmation.
-- **Hosted mode:** **Download full JSON backup** exports the shared ledger. Administrators can use **Clear expense records** to reset the expense ledger before testing another spreadsheet import. Download a backup first and type `CLEAR ALL EXPENSES` to confirm. This removes all expense records, retains the audit history and society settings, and cannot be undone from the app. Database backups must also be configured and managed through Supabase; verify that backups can be restored.
+- **Hosted mode:** **Download full JSON backup** exports this browser's expense records. Treasurers/admins can use **Clear expense records** to reset this browser before testing another import. Download a backup first and type `CLEAR ALL EXPENSES` to confirm. It does not delete older records that may remain in Supabase. Browser data does not sync; retain backups somewhere safe.
 
 Store backup files in a society-controlled location with access limited to trusted representatives. Do not email or post financial exports in a public channel.
 
