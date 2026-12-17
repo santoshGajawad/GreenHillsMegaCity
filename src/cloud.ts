@@ -104,7 +104,11 @@ export async function signIn(email: string, password: string) {
     if (error) {
       const status = (error as typeof error & { status?: number }).status;
       if (status === 429) throw new Error('Too many sign-in attempts. Wait a while, then try again.');
-      throw new Error('Unable to sign in with those credentials. Check your email and password or contact the society administrator.');
+      if (status === 400 || status === 401 || error.code === 'invalid_credentials') {
+        throw new Error('Unable to sign in: email or password is incorrect, or this account has not been created by the society administrator.');
+      }
+      if (status && status >= 500) throw new Error('Could not reach Supabase sign-in. Check that the Supabase project is active.');
+      throw new Error('Sign-in could not be completed. Check the hosted Supabase settings and try again.');
     }
     if (!data.session || !data.user) throw new Error('Unable to sign in. Please try again.');
     const session = {
@@ -116,7 +120,18 @@ export async function signIn(email: string, password: string) {
     if (!isValidSession(session)) throw new Error('The authentication response was incomplete. Please sign in again.');
     return session;
   } catch (error) {
-    if (error instanceof Error && (error.message.startsWith('Unable to sign in') || error.message.startsWith('Too many sign-in'))) throw error;
+    if (error instanceof Error && (error.message.startsWith('Unable to sign in') || error.message.startsWith('Too many sign-in') || error.message.startsWith('Could not reach Supabase') || error.message.startsWith('Sign-in could not'))) throw error;
+    const failure = error as { name?: string; message?: string; status?: number; code?: string };
+    if (failure.status === 429) throw new Error('Too many sign-in attempts. Wait a while, then try again.');
+    if (failure.status === 400 || failure.status === 401 || failure.code === 'invalid_credentials') {
+      throw new Error('Email or password is incorrect, or this account has not been created by the society administrator.');
+    }
+    if (failure.name === 'TypeError' && /dynamically imported module|module script/i.test(failure.message || '')) {
+      throw new Error('The sign-in module did not load. Refresh the page; if this continues, the latest deployment may still be updating.');
+    }
+    if (failure.name === 'AuthRetryableFetchError' || /failed to fetch|network|timed out/i.test(failure.message || '')) {
+      throw new Error('Could not reach Supabase sign-in. Check that the Supabase project is active and that the hosted URL and publishable key are correct.');
+    }
     throw new Error('Sign-in is temporarily unavailable. Please try again later.');
   }
 }
