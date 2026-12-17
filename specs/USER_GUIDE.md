@@ -5,7 +5,7 @@
 The application has two modes:
 
 - **Local mode:** data is stored only in the current browser profile on this computer. It is not shared with other members. Use JSON backup regularly.
-- **Hosted mode:** after a society administrator deploys and configures the portal, invited members sign in and use the shared ledger. Access depends on the assigned role.
+- **Hosted mode:** after a society administrator deploys and configures the portal, invited members sign in and use the shared ledger. Access depends on the assigned role. If public guest reports are enabled, anyone can view expense dates, blocks, vendors, categories, amounts, and block flat counts without signing in.
 
 The hosted portal is not active until the provider setup in [DEPLOYMENT.md](../DEPLOYMENT.md) is complete. Do not use a local URL such as `127.0.0.1:5173` as the member link; it works only on the computer running the app.
 
@@ -16,6 +16,7 @@ In hosted mode, accounts are invitation-only:
 - **Member:** view the ledger, dashboards, and reports; export records.
 - **Treasurer:** member access plus add, edit, import, and delete expenses.
 - **Admin:** treasurer access plus change block flat counts.
+- **Guest:** no account required; read-only public dashboard, payments, reports, consolidated reports, and block counts. Guest reports exclude notes, receipts, member accounts, and audit history. Anyone can view the exposed live report fields once public guest access is enabled.
 
 If you can sign in but see a membership message, ask the administrator to add your account to the society and assign a role. The app currently has no self-signup, password-reset, MFA, or in-app role-management screen. Sign out using the button at the bottom of the left navigation.
 

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { readSheet } from 'read-excel-file/browser';
-import { api, cloudConfigured, cloudMode, productionCloudMisconfigured, readSession, refreshSession, revokeSession, saveSession, signIn, supabaseConfigError, type CloudSession, type MemberRole } from './cloud';
+import { api, cloudConfigured, cloudMode, guestRead, productionCloudMisconfigured, readSession, refreshSession, revokeSession, saveSession, signIn, supabaseConfigError, type CloudSession, type MemberRole } from './cloud';
 import { deleteReceipt, RECEIPT_MAX_BYTES, signedReceiptUrl, uploadReceipt, validateReceipt } from './receipts';
 
 type Block = 'A' | 'B' | 'C';
@@ -182,6 +182,7 @@ const monthLabel = (m: string) => new Date(`${m}-01T00:00:00`).toLocaleDateStrin
 
 function App() {
   const [session, setSession] = useState<CloudSession | null>(() => cloudMode ? readSession() : null);
+  const [guestMode, setGuestMode] = useState(false);
   const [role, setRole] = useState<MemberRole | null>(null);
   const [cloudLoading, setCloudLoading] = useState(cloudConfigured);
   const [cloudError, setCloudError] = useState('');
@@ -282,10 +283,30 @@ function App() {
     catch (err) { setCloudError(err instanceof Error ? err.message : 'Unable to sign in. Please try again.'); setLoginPassword(''); setCloudLoading(false); }
     finally { setLoginBusy(false); }
   }
+  async function handleGuestAccess() {
+    if (!cloudConfigured || cloudLoading) return;
+    setCloudLoading(true); setCloudError(''); setGuestMode(true);
+    try {
+      const [guestExpenses, guestConfig] = await Promise.all([
+        guestRead<Array<{ id: string; transaction_date: string; accounting_month: string; paid_by_block: Block; vendor: string; category: string; amount_paise: number }>>('expenses'),
+        guestRead<Array<{ block_a_flats: number; block_b_flats: number; block_c_flats: number }>>('society_config'),
+      ]);
+      setExpenses(guestExpenses.map(row => ({
+        id: row.id, date: row.transaction_date, month: row.accounting_month, paidBy: row.paid_by_block,
+        vendor: row.vendor, category: row.category, amount: Number(row.amount_paise) / 100, notes: '', receiptPath: null,
+      })));
+      if (guestConfig[0]) setConfig({ A: guestConfig[0].block_a_flats, B: guestConfig[0].block_b_flats, C: guestConfig[0].block_c_flats });
+      const months = [...new Set(guestExpenses.map(row => row.accounting_month))].sort();
+      if (months.length) setMonth(months[months.length - 1]);
+    } catch (err) {
+      setGuestMode(false);
+      setCloudError(err instanceof Error ? err.message : 'The public report could not be loaded.');
+    } finally { setCloudLoading(false); }
+  }
   function signOut() {
     const activeSession = readSession() || session;
     saveSession(null); setSession(null); setRole(null); setExpenses([]); setConfig(DEFAULT_CONFIG);
-    setEditingExpenseId(null); setCloudError(''); setCloudLoading(false);
+    setGuestMode(false); setEditingExpenseId(null); setCloudError(''); setCloudLoading(false);
     void revokeSession(activeSession);
   }
   const canEditExpenses = localMode || (cloudConfigured && Boolean(session) && (role === 'admin' || role === 'treasurer'));
@@ -494,8 +515,8 @@ function App() {
 
   if (productionCloudMisconfigured) return <AuthFrame><section className="auth-card"><BrandLogo/><p className="eyebrow">MEMBER PORTAL</p><h1>Secure hosting setup required</h1><p className="muted">This production build is not configured for authenticated shared access. Local browser mode is disabled here. Configure VITE_APP_MODE=cloud and valid Supabase project credentials in the hosting environment.</p></section></AuthFrame>;
   if (cloudMode && !cloudConfigured) return <AuthFrame><section className="auth-card"><BrandLogo/><p className="eyebrow">MEMBER PORTAL</p><h1>Hosting setup required</h1><p className="muted">{supabaseConfigError || 'Shared mode is enabled, but the Supabase settings are missing or invalid.'}</p></section></AuthFrame>;
-  if (cloudMode && cloudLoading) return <AuthFrame><section className="auth-card"><BrandLogo/><p className="eyebrow">MEMBER PORTAL</p><h1>Loading shared ledger</h1><p className="muted">Checking your membership and loading the society's shared expenses.</p><div className="loading-bar" aria-label="Loading"/></section></AuthFrame>;
-  if (cloudMode && !session) return <AuthFrame><form className="auth-card" onSubmit={handleSignIn}><BrandLogo/><p className="eyebrow">MEMBER PORTAL</p><h1>Welcome back</h1><p className="muted">Sign in to view the shared society finance reports.</p><label>Email<input type="email" autoComplete="username" maxLength={254} autoCapitalize="none" spellCheck={false} value={loginEmail} onChange={e => setLoginEmail(e.target.value)} required/></label><label>Password<input type="password" autoComplete="current-password" maxLength={256} value={loginPassword} onChange={e => setLoginPassword(e.target.value)} required/></label>{cloudError && <p className="error" role="alert">{cloudError}</p>}<button className="primary" type="submit" disabled={loginBusy}>{loginBusy ? 'Signing in…' : 'Sign in'}</button><small>Accounts are invitation-only. Contact the society administrator for access.</small></form></AuthFrame>;
+  if (cloudMode && cloudLoading) return <AuthFrame><section className="auth-card"><BrandLogo/><p className="eyebrow">MEMBER PORTAL</p><h1>{guestMode ? 'Loading public reports' : 'Loading shared ledger'}</h1><p className="muted">{guestMode ? 'Loading the public read-only society expense report.' : 'Checking your membership and loading the society\'s shared expenses.'}</p><div className="loading-bar" aria-label="Loading"/></section></AuthFrame>;
+  if (cloudMode && !session && !guestMode) return <AuthFrame><form className="auth-card" onSubmit={handleSignIn}><BrandLogo/><p className="eyebrow">MEMBER PORTAL</p><h1>Welcome back</h1><p className="muted">Sign in to view the shared society finance reports.</p><label>Email<input type="email" autoComplete="username" maxLength={254} autoCapitalize="none" spellCheck={false} value={loginEmail} onChange={e => setLoginEmail(e.target.value)} required/></label><label>Password<input type="password" autoComplete="current-password" maxLength={256} value={loginPassword} onChange={e => setLoginPassword(e.target.value)} required/></label>{cloudError && <p className="error" role="alert">{cloudError}</p>}<button className="primary" type="submit" disabled={loginBusy}>{loginBusy ? 'Signing in…' : 'Sign in'}</button><div className="auth-divider"><span>or</span></div><button className="secondary guest-login-button" type="button" onClick={() => void handleGuestAccess()} disabled={cloudLoading}>Continue as guest</button><small>Guest mode is read-only and shows live society expense reports publicly. Notes, receipts, member accounts, and audit history stay private. Accounts are invitation-only for editing access.</small></form></AuthFrame>;
   if (cloudMode && session && !role) return <AuthFrame><section className="auth-card"><BrandLogo/><p className="eyebrow">MEMBER PORTAL</p><h1>{cloudError.includes('membership') || cloudError.includes('active Green Hills') ? 'Membership required' : 'Could not load the shared ledger'}</h1><p className="muted">{cloudError || 'This account is not assigned an active society role.'}</p><button className="secondary" onClick={signOut}>Sign out</button></section></AuthFrame>;
 
   return <div className="app-shell">
@@ -505,10 +526,10 @@ function App() {
       <nav aria-label="Main navigation">
       {(['dashboard','payments','reports','consolidated','settings'] as const).map(t => <button key={t} type="button" className={`nav-button ${tab === t ? 'active' : ''}`} aria-current={tab === t ? 'page' : undefined} onClick={() => setTab(t)}><span className="nav-icon"><NavIcon name={t}/></span><span>{({dashboard:'Dashboard',payments:'Payments & expenses',reports:'Reports & settlement',consolidated:'Consolidated reports',settings:'Settings & backup'})[t]}</span></button>)}
       </nav>
-      <div className="sidebar-bottom"><div className="account-chip"><span className="account-avatar">{(session?.user.email?.[0] || 'G').toUpperCase()}</span><span className="account-details"><strong>{cloudConfigured ? session?.user.email : 'Local workspace'}</strong><small>{cloudConfigured ? `${role} account` : 'Data stored in this browser'}</small></span>{cloudConfigured && <button className="signout-button" onClick={signOut} aria-label="Sign out" title="Sign out">↗</button>}</div><div className="sidebar-tagline">Together We Grow, Together We Live.</div></div>
+      <div className="sidebar-bottom"><div className="account-chip"><span className="account-avatar">{(session?.user.email?.[0] || 'G').toUpperCase()}</span><span className="account-details"><strong>{guestMode ? 'Guest viewer' : cloudConfigured ? session?.user.email : 'Local workspace'}</strong><small>{guestMode ? 'Public read-only view' : cloudConfigured ? `${role} account` : 'Data stored in this browser'}</small></span>{cloudConfigured && (session || guestMode) && <button className="signout-button" onClick={signOut} aria-label={guestMode ? 'Exit guest view' : 'Sign out'} title={guestMode ? 'Exit guest view' : 'Sign out'}>↗</button>}</div><div className="sidebar-tagline">Together We Grow, Together We Live.</div></div>
     </aside>
-    <main className="main"><header className="topbar"><div className="page-heading"><div className="eyebrow"><span className="eyebrow-dot"/> GREEN HILLS MEGA CITY <span className="breadcrumb-separator">/</span> COMMUNITY FINANCE</div><h1>{({dashboard:'Dashboard',payments:'Payments & expenses',reports:'Reports & settlement',consolidated:'Consolidated reports',settings:'Settings & backup'})[tab]}</h1><p>Manage shared costs and keep every block in the picture.</p></div><div className="topbar-actions">{tab !== "consolidated" && <label className="month-picker"><span>REPORTING MONTH</span><input type="month" value={month} onChange={e => setMonth(e.target.value)}/></label>}<div className="header-account" title={session?.user.email || 'Green Hills member'}>{(session?.user.email?.[0] || 'G').toUpperCase()}</div></div></header>      {tab === 'dashboard' && <>
-        <section className="welcome"><div className="welcome-copy"><span className="pill"><span className="pill-mark"/> MONTHLY OVERVIEW</span><h2>Shared costs.<br/><span>Clearer together.</span></h2><p>{monthLabel(month)} · A simple view of community expenses, block contributions, and settlement suggestions.</p></div><div className="welcome-actions"><div className="hero-metric"><span>THIS MONTH'S SPEND</span><strong>{money(total)}</strong><small>{monthExpenses.length} expense entries</small></div><button className="primary" onClick={() => setTab('payments')}><span aria-hidden="true">＋</span> Add an expense</button></div><div className="hero-hills" aria-hidden="true"/></section>
+    <main className="main"><header className="topbar"><div className="page-heading"><div className="eyebrow"><span className="eyebrow-dot"/> GREEN HILLS MEGA CITY <span className="breadcrumb-separator">/</span> COMMUNITY FINANCE</div><h1>{({dashboard:'Dashboard',payments:'Payments & expenses',reports:'Reports & settlement',consolidated:'Consolidated reports',settings:'Settings & backup'})[tab]}</h1><p>{guestMode ? 'Public read-only access to shared society expenses.' : 'Manage shared costs and keep every block in the picture.'}</p></div><div className="topbar-actions">{tab !== "consolidated" && <label className="month-picker"><span>REPORTING MONTH</span><input type="month" value={month} onChange={e => setMonth(e.target.value)}/></label>}<div className="header-account" title={guestMode ? 'Guest viewer' : session?.user.email || 'Green Hills member'}>{(session?.user.email?.[0] || 'G').toUpperCase()}</div></div></header>      {tab === 'dashboard' && <>
+        <section className="welcome"><div className="welcome-copy"><span className="pill"><span className="pill-mark"/> {guestMode ? 'PUBLIC READ-ONLY VIEW' : 'MONTHLY OVERVIEW'}</span><h2>Shared costs.<br/><span>Clearer together.</span></h2><p>{monthLabel(month)} · A simple view of community expenses, block contributions, and settlement suggestions.</p></div><div className="welcome-actions"><div className="hero-metric"><span>THIS MONTH'S SPEND</span><strong>{money(total)}</strong><small>{monthExpenses.length} expense entries</small></div><button className="primary" onClick={() => setTab('payments')}><span aria-hidden="true">{canEditExpenses ? '＋' : '→'}</span> {canEditExpenses ? 'Add an expense' : 'View expenses'}</button></div><div className="hero-hills" aria-hidden="true"/></section>
         <section className="stats"><Stat label="Total common expenses" value={money(total)} hint={`${monthExpenses.length} recorded entries`}/><Stat label="Total flats" value={String(totalFlats)} hint="Across all 3 blocks"/><Stat label="Blocks in credit" value={String(rows.filter(r => r.net > .005).length)} hint="Paid more than allocated share"/></section>
         <Panel title="Block-wise monthly position" subtitle="Payments compared with each block's share of common expenses"><div className="table-wrap"><table><thead><tr><th>Block</th><th>Flats</th><th>Paid by block</th><th>Allocated share</th><th>Net position</th></tr></thead><tbody>{rows.map(r => <tr key={r.block}><td><BlockTag block={r.block}/></td><td>{r.flats}</td><td>{money(r.paid)}</td><td>{money(r.share)}</td><td className={r.net >= 0 ? 'positive' : 'negative'}>{r.net >= 0 ? '+' : '-'}{money(Math.abs(r.net))}<small>{r.net >= 0 ? 'Receivable' : 'Payable'}</small></td></tr>)}</tbody></table></div></Panel>
         <Panel title="Settlement guidance" subtitle="Suggested transfers to balance this month's common expenses"><SettlementList items={settlements}/></Panel>
