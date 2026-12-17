@@ -62,7 +62,7 @@ Import is available to local users and hosted treasurers/admins.
 4. Review the confirmation, including any rows that will be skipped, then confirm the import.
 5. Compare the imported entries and totals with the source spreadsheet.
 
-The sample-workbook importer ignores income/credit rows and inter-block dues or transfer rows. It reports excluded rows where applicable. It does not detect duplicate records: importing a file a second time adds those rows again. Review the ledger before repeating an import.
+The sample-workbook importer ignores income/credit rows and inter-block dues or transfer rows. It reports excluded rows where applicable. Each confirmed import replaces all expense records currently saved in this browser, so import a workbook containing the complete period you want to keep.
 
 ## 6. Reports and exports
 
@@ -86,8 +86,8 @@ Open **Settings & backup** to see current flat counts. Only an administrator can
 
 ## 8. Backups
 
-- **Local mode:** use **Download full JSON backup** to save expenses and block configuration. **Restore JSON backup** replaces current local data; verify the file before restoring. **Clear all expense data** is destructive and asks for confirmation.
-- **Hosted mode:** **Download full JSON backup** exports this browser's expense records. Treasurers/admins can use **Clear expense records** to reset this browser before testing another import. Download a backup first and type `CLEAR ALL EXPENSES` to confirm. It does not delete older records that may remain in Supabase. Browser data does not sync; retain backups somewhere safe.
+- **Local mode:** use **Download full JSON backup** to save expenses and block configuration. **Restore JSON backup** replaces current local data; verify the file before restoring. **Clear all expense data** asks for confirmation; a backup is optional.
+- **Hosted mode:** **Download full JSON backup** exports this browser's expense records. Treasurers/admins can use **Clear expense records** to reset this browser before another import. No backup is required, and existing Supabase records are not deleted. Browser data does not sync; retain backups if you may need to restore it.
 
 Store backup files in a society-controlled location with access limited to trusted representatives. Do not email or post financial exports in a public channel.
 

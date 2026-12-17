@@ -83,12 +83,12 @@ The current configuration applies to all displayed historical months. Changing f
 | BR-01 | A user can select a reporting month. | Month picker controls dashboard, payments, and monthly report. |
 | BR-02 | An authorized operator can record a common expense. | Date, paying block, payee, category, amount, and notes are captured. |
 | BR-03 | An authorized operator can correct or remove an expense. | Hosted editors and local users can edit/delete. Hosted updates/deletions are audit logged. |
-| BR-04 | An authorized operator can import multiple expense entries. | `.xlsx` society workbook and template-based `.csv` are supported. Existing entries are kept; import is not de-duplicated. |
+| BR-04 | An authorized operator can import multiple expense entries. | `.xlsx` society workbook and template-based `.csv` are supported. A confirmed import replaces the current browser's expense ledger. |
 | BR-05 | A member can review block balances. | Dashboard and monthly report show paid, allocated share, and net position by block. |
 | BR-06 | A member can review suggested settlements. | Monthly and consolidated reports show who is suggested to pay whom and how much. |
 | BR-07 | A member can review a selected month range. | Consolidated reports calculate combined positions and show monthly positions/transfers. |
 | BR-08 | A user can export relevant records. | Monthly CSV, all-month CSV, selected-month CSV, and JSON data export are available. |
-| BR-09 | Local data can be backed up and restored. | JSON backup and restore are available only in local mode. |
+| BR-09 | Browser expense data can be backed up and restored. | JSON backup and restore are available to authorized editors in local and hosted modes. |
 | BR-10 | Hosted permissions are enforced by the database. | Active members can read; treasurer/admin can change expenses; admin can change flat counts. |
 | BR-11 | Hosted changes have an audit trail. | Database triggers write expense create/update/delete and configuration update history. The audit history is not yet browsable in the app UI. |
 
@@ -126,7 +126,7 @@ The current configuration applies to all displayed historical months. Changing f
 
 | Risk | Control / action |
 | --- | --- |
-| Duplicate import of the same spreadsheet | Review the import confirmation and ledger first; existing entries are retained and duplicate detection is not implemented. |
+| Import replaces previous browser expense records | The confirmation states that the current browser ledger will be replaced; keep a JSON backup if prior entries may be needed. |
 | Wrong payer/date/category mapping | Reconcile imported rows with the source workbook before relying on totals. |
 | Incorrect allocation basis or flat count | Obtain committee approval and verify configuration before settlement. |
 | Member account gains inappropriate access | Invite known users only; assign least privilege; disable departed members promptly. |
