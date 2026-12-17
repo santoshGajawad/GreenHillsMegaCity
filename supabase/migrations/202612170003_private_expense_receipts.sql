@@ -22,7 +22,8 @@ on conflict (id) do update set
   file_size_limit = excluded.file_size_limit,
   allowed_mime_types = excluded.allowed_mime_types;
 
-alter table storage.objects enable row level security;
+-- Supabase Storage manages this table and enables RLS itself. Do not ALTER it here;
+-- the SQL Editor role is intentionally not the owner of storage.objects.
 
 drop policy if exists "Active members can view expense receipts" on storage.objects;
 create policy "Active members can view expense receipts"
