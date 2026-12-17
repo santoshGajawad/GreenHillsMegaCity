@@ -1,10 +1,10 @@
 # Green Hills Mega City member portal
 
-GitHub Pages hosts the static React application. Supabase provides PostgreSQL, invitation-only password sign-in, and row-level security (RLS). The browser uses only a Supabase project URL and publishable/legacy anon key. Never place a Supabase secret or `service_role` key in frontend variables or source.
+The Vite React application is deployed as a static site (Vercel or GitHub Pages). Supabase provides PostgreSQL, invitation-only password sign-in, private Storage, and row-level security (RLS). The browser uses only a Supabase project URL and publishable/legacy anon key. Never place a Supabase secret or `service_role` key in frontend variables or source.
 
 ## Configure Supabase
 
-1. In **SQL Editor**, run `supabase/migrations/202612170001_shared_finance.sql`, then `supabase/migrations/202612170002_auth_guardrails.sql`. The second migration adds restrictive active-membership policies, reasserts least-privilege grants, and bounds database inputs.
+1. In **SQL Editor**, run `supabase/migrations/202612170001_shared_finance.sql`, then `supabase/migrations/202612170002_auth_guardrails.sql`, then `supabase/migrations/202612170003_private_expense_receipts.sql`. The third migration adds the receipt path, a private 10 MB bucket, MIME restrictions, and role-specific Storage policies. It must be applied before deploying the receipt-enabled UI.
 2. In **Project Settings > API**, copy the Project URL and publishable key (or legacy `anon` key). Do not use an `sb_secret_` or `service_role` key in the browser.
 3. In **Authentication > Providers / Settings**, enable Email and password, turn off public sign-ups, require strong passwords, and set the production Site URL and allowed redirect URL. Password reset and MFA are not implemented in this app yet.
 4. In **Authentication > Users**, create the initial administrator account, set a temporary password, and copy the user's UUID. Add the admin role with SQL:
@@ -40,6 +40,20 @@ The workflow in `.github/workflows/deploy-pages.yml` builds cloud mode and publi
 4. Set the Supabase Auth Site URL to that address and add it to allowed redirect URLs.
 
 The publishable key is expected to be present in the frontend bundle; RLS protects database records. Never expose a Supabase secret or `service_role` key.
+
+## Vercel deployment
+
+For a Vercel project connected to this repository, set the following in **Project Settings > Environment Variables** for the Production environment (and Preview only if those builds should access a separate, non-production Supabase project):
+
+```dotenv
+VITE_APP_MODE=cloud
+VITE_SUPABASE_URL=https://YOUR-PROJECT.supabase.co
+VITE_SUPABASE_PUBLISHABLE_KEY=YOUR_SUPABASE_PUBLISHABLE_KEY
+```
+
+Use `npm run build` as the build command and `dist` as the output directory. Do not add a Supabase secret or `service_role` key. Apply all three Supabase migrations above in the SQL Editor, then push the code to the branch configured for Vercel Production and wait for its build/deployment to complete. Vite embeds `VITE_` variables during the build, so changing an environment variable also requires a fresh deployment. Add the exact Vercel site URL to Supabase Auth **Site URL** and **Redirect URLs**.
+
+Before rollout, confirm the migration ran successfully and test a small PDF or image upload with a treasurer account, then verify a member can view (but cannot upload) the receipt.
 
 ## Security and data notes
 

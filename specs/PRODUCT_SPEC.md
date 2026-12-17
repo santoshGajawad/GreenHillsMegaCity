@@ -12,7 +12,7 @@ Build an open-source web application for managing shared monthly expenses across
 
 ## Core workflows
 1. Select an accounting month.
-2. Record each common expense payment: date, paying block, vendor/payee, category, amount, notes, and optional receipt attachment in a future release.
+2. Record each common expense payment: date, paying block, vendor/payee, category, amount, notes, and an optional private receipt attachment (PDF, JPG, PNG, HEIC, or HEIF) in the shared portal.
 2a. Import multiple common expenses from the Green Hills Mega City expense workbook or a CSV file.
 3. View all entries for a month and correct mistakes with an audit trail in the production release.
 4. View each block's flat count, allocation percentage, allocated share, actual paid amount, and net receivable/payable.

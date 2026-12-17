@@ -16,7 +16,7 @@
 - `category`
 - `amount_paise` (integer)
 - `description` / `notes`
-- `receipt_file_id` (nullable, future)
+- `receipt_path` (nullable; relative path in the private Supabase `expense-receipts` bucket)
 - `created_at`, `created_by`, `updated_at`, `updated_by`
 
 ## Settlement (calculated; not a payment record)

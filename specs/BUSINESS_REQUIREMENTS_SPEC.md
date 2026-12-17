@@ -52,7 +52,7 @@ User accounts are invitation-only in hosted mode. Role assignment is currently d
 - Resident-level maintenance bills, collections, arrears, or personal account balances.
 - Bank accounts, payment initiation, payment gateway, reconciliation, or recording completed inter-block transfers.
 - Tax, statutory, or certified accounting advice.
-- Receipt attachment storage, WhatsApp/SMS notifications, password reset/MFA, and in-app user administration.
+- WhatsApp/SMS notifications, password reset/MFA, and in-app user administration. Private expense receipt uploads were added in a later approved scope change.
 - Treating income, advances, reimbursements, or inter-block dues as common expenses without an approved accounting rule.
 
 ## 5. Society configuration and accounting rules
