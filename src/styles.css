@@ -182,6 +182,14 @@ td small { display: block; margin-top: 4px; color: #6f7d73; font-size: 9px; }
 .backup-actions .file-button { position: relative; overflow: hidden; touch-action: manipulation; }
 .backup-actions .file-button input[type=file] { position: absolute; inset: 0; z-index: 2; display: block; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; cursor: pointer; font-size: 16px; }
 .backup-actions .muted { margin: 4px 0 0; }
+.cleanup-warning { margin: 0; padding: 11px 12px; border: 1px solid #f0d2cc; border-radius: 9px; color: #85433b; background: #fff8f6; font-size: 11px; line-height: 1.55; }
+.cleanup-confirm-label { display: flex; flex-direction: column; gap: 7px; color: #58655c; font-size: 10px; line-height: 1.45; }
+.cleanup-confirm-label strong { color: #34483a; letter-spacing: .4px; }
+.cleanup-confirm-label input { width: 100%; min-height: 42px; padding: 10px 12px; border: 1px solid #dce5dc; border-radius: 8px; color: var(--text); background: #fff; font-size: 12px; }
+.cleanup-confirm-label input:focus { outline: 3px solid #e5f0e5; border-color: #76a986; }
+.secondary.danger { border-color: #e7c4bd; color: #9a3f35; background: #fff; }
+.secondary.danger:hover:not(:disabled) { border-color: #d59b90; color: #7e2d26; background: #fff7f5; }
+.secondary.danger:disabled { opacity: .48; cursor: not-allowed; }
 .receipt-picker { min-width: 0; margin: 0; padding: 13px; border: 1px solid #e1e9e1; border-radius: 10px; background: #f9fbf8; }
 .receipt-picker legend { padding: 0 5px; color: #3e5545; font-size: 10px; font-weight: 700; }
 .receipt-picker>p { margin: 0 0 9px; color: #68776d; font-size: 10px; line-height: 1.55; }

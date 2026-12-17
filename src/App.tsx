@@ -191,6 +191,9 @@ function App() {
   const [configSaving, setConfigSaving] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
   const [importMessage, setImportMessage] = useState('');
+  const [cleanupPhrase, setCleanupPhrase] = useState('');
+  const [cleanupBusy, setCleanupBusy] = useState(false);
+  const [cleanupMessage, setCleanupMessage] = useState('');
   const [expenses, setExpenses] = useState<Expense[]>(() => { if (!localMode) return []; try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch { return []; } });
   const [config, setConfig] = useState<Config>(() => { if (!localMode) return DEFAULT_CONFIG; try { return { ...DEFAULT_CONFIG, ...JSON.parse(localStorage.getItem('society-config-v1') || '{}') }; } catch { return DEFAULT_CONFIG; } });
   const [month, setMonth] = useState(currentMonth);
@@ -287,6 +290,7 @@ function App() {
   }
   const canEditExpenses = localMode || (cloudConfigured && Boolean(session) && (role === 'admin' || role === 'treasurer'));
   const canEditConfig = localMode || (cloudConfigured && Boolean(session) && role === 'admin');
+  const canCleanupExpenses = localMode || (cloudConfigured && Boolean(session) && role === 'admin');
 
   const monthExpenses = useMemo(() => expenses.filter(e => e.month === month), [expenses, month]);
   const totalFlats = blocks.reduce((s, b) => s + config[b], 0);
@@ -454,6 +458,31 @@ function App() {
       setImportMessage(`Could not import file: ${error instanceof Error ? error.message : 'Invalid spreadsheet or CSV file.'}`);
     } finally { setImportBusy(false); }
   }
+  async function clearExpenseData() {
+    if (!canCleanupExpenses || cleanupBusy) return;
+    if (cleanupPhrase.trim() !== 'CLEAR ALL EXPENSES') return;
+    if (!expenses.length) {
+      setCleanupMessage('There are no expense records to clear.');
+      return;
+    }
+    const count = expenses.length;
+    setCleanupBusy(true);
+    setCleanupMessage('');
+    try {
+      if (cloudConfigured && session) {
+        await api('expenses?id=not.is.null', session, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
+      } else if (!localMode) {
+        throw new Error('Shared expense cleanup is not configured.');
+      }
+      setExpenses([]);
+      setCleanupPhrase('');
+      setCleanupMessage(`Cleared ${count} expense record${count === 1 ? '' : 's'}. Audit history and society settings were retained.`);
+    } catch (err) {
+      setCleanupMessage(err instanceof Error ? `Cleanup failed: ${err.message}` : 'Cleanup failed. Please try again.');
+    } finally {
+      setCleanupBusy(false);
+    }
+  }
   function backup() {
     const blob = new Blob([JSON.stringify({ version: 1, config, expenses }, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'green-hills-mega-city-finance-backup.json'; a.click(); URL.revokeObjectURL(url);
@@ -491,7 +520,7 @@ function App() {
         <Panel title={`${monthLabel(month)} entries`} subtitle="All expenses recorded for the selected month"><div className="table-wrap"><table><thead><tr><th>Date</th><th>Paid by</th><th>Vendor / payee</th><th>Category</th><th>Amount</th><th></th></tr></thead><tbody>{monthExpenses.length ? monthExpenses.map(e=><tr key={e.id}><td>{e.date}</td><td><BlockTag block={e.paidBy}/></td><td>{e.vendor}{e.notes && <small>{e.notes}</small>}{e.receiptPath && <button className="receipt-link" type="button" onClick={() => { void openReceipt(e.receiptPath!); }}>View receipt</button>}</td><td>{e.category}</td><td>{money(e.amount)}</td><td>{canEditExpenses && <div className="row-actions"><button className="text-button" type="button" onClick={()=>editExpense(e)}>Edit</button><button className="icon-button" title="Delete entry" aria-label="Delete expense" onClick={()=>{if(confirm("Delete this expense entry? The change will be recorded in the audit history.")) removeExpense(e.id);}}>X</button></div>}</td></tr>) : <tr><td colSpan={6} className="empty">No expenses recorded for this month.</td></tr>}</tbody></table></div></Panel></div></>}
       {tab === 'reports' && <><div className="report-actions"><div><h2>{monthLabel(month)} report</h2><p>Block-wise allocation, payments, excess and settlement.</p></div><button className="secondary" onClick={exportCsv}>Export selected month CSV</button></div><Panel title="Monthly block-wise report" subtitle={`Total common expenses: ${money(total)} | Allocation based on ${totalFlats} flats`}><div className="table-wrap"><table><thead><tr><th>Block</th><th>Flat count</th><th>Allocation %</th><th>Expense share</th><th>Paid amount</th><th>Excess / shortfall</th><th>Status</th></tr></thead><tbody>{rows.map(r=><tr key={r.block}><td><BlockTag block={r.block}/></td><td>{r.flats}</td><td>{totalFlats ? (r.flats/totalFlats*100).toFixed(2)+'%' : '--'}</td><td>{money(r.share)}</td><td>{money(r.paid)}</td><td className={r.net>=0?'positive':'negative'}>{r.net >= 0 ? '+' : '-'}{money(Math.abs(r.net))}</td><td><span className={`status ${r.net>=-.005?'credit':'due'}`}>{r.net>=-.005?'Receivable':'Payable'}</span></td></tr>)}</tbody></table></div></Panel><Panel title="Who pays whom?" subtitle="Suggested settlement transfers for the selected month"><SettlementList items={settlements}/></Panel><Panel title="Expense details" subtitle="Line-item audit trail"><div className="table-wrap"><table><thead><tr><th>Date</th><th>Block paid</th><th>Vendor</th><th>Category</th><th>Amount</th></tr></thead><tbody>{monthExpenses.length?monthExpenses.map(e=><tr key={e.id}><td>{e.date}</td><td>Block {e.paidBy}</td><td>{e.vendor}</td><td>{e.category}</td><td>{money(e.amount)}</td></tr>):<tr><td colSpan={5} className="empty">No data for this month.</td></tr>}</tbody></table></div></Panel></>}
       {tab === 'consolidated' && <ConsolidatedPage reports={monthReports} months={availableMonths} config={config} fromMonth={consolidatedFromMonth || availableMonths[availableMonths.length - 1] || ''} toMonth={consolidatedToMonth || availableMonths[0] || ''} onFromMonthChange={value => { setConsolidatedFromMonth(value); const end = consolidatedToMonth || availableMonths[0] || ''; if (end && value > end) setConsolidatedToMonth(value); }} onToMonthChange={value => { setConsolidatedToMonth(value); const start = consolidatedFromMonth || availableMonths[availableMonths.length - 1] || ''; if (start && value < start) setConsolidatedFromMonth(value); }} onShowAllMonths={() => { setConsolidatedFromMonth(''); setConsolidatedToMonth(''); }} selectedMonths={selectedExportMonths} onToggleMonth={m => setSelectedExportMonths(prev => prev.includes(m) ? prev.filter(x => x !== m) : [...prev, m])} onSelectAll={() => setSelectedExportMonths(availableMonths)} onClearSelection={() => setSelectedExportMonths([])} onExportAll={exportAllMonthsCsv} onExportSelected={exportSelectedMonthsCsv} />}
-      {tab === 'settings' && <div className="content-grid"><Panel title="Block configuration" subtitle={canEditConfig ? 'Update flat counts for the whole society' : 'Only an administrator can change block configuration'}><div className="settings-form">{blocks.map(b=><label key={b}>Block {b}: number of flats<input type="number" min="1" max="10000" step="1" value={config[b]} disabled={!canEditConfig} onChange={e=>changeBlockCount(b,Number(e.target.value))}/></label>)}<div className="total-line">Total flats <strong>{totalFlats}</strong></div>{canEditConfig && cloudConfigured && <button className="primary" type="button" disabled={configSaving} onClick={saveBlockConfig}>{configSaving ? 'Saving…' : 'Save block counts'}</button>}<p className="muted">Changing flat counts recalculates allocation percentages for all months. Existing expense entries are retained.</p></div></Panel><Panel title="Data backup" subtitle={cloudMode ? 'Download a copy of the shared society ledger' : 'Keep a copy of your local accounting data'}><div className="backup-actions"><button className="primary" onClick={backup}>Download full JSON backup</button>{!cloudMode && <><label className="file-button">Restore JSON backup<input type="file" accept="application/json" onChange={e=>restore(e.target.files?.[0])}/></label><button className="secondary" onClick={()=>{if(confirm('Delete all expense entries from this browser? Download a backup first.')) setExpenses([]);}}>Clear all expense data</button></> }<p className="muted">{cloudMode ? 'Shared data is stored in the society database. Database permissions control each member access; use provider backups plus periodic exports.' : 'This starter version stores information in the current browser only. Export backups regularly.'}</p></div></Panel></div>}
+      {tab === 'settings' && <div className="content-grid"><Panel title="Block configuration" subtitle={canEditConfig ? 'Update flat counts for the whole society' : 'Only an administrator can change block configuration'}><div className="settings-form">{blocks.map(b=><label key={b}>Block {b}: number of flats<input type="number" min="1" max="10000" step="1" value={config[b]} disabled={!canEditConfig} onChange={e=>changeBlockCount(b,Number(e.target.value))}/></label>)}<div className="total-line">Total flats <strong>{totalFlats}</strong></div>{canEditConfig && cloudConfigured && <button className="primary" type="button" disabled={configSaving} onClick={saveBlockConfig}>{configSaving ? 'Saving…' : 'Save block counts'}</button>}<p className="muted">Changing flat counts recalculates allocation percentages for all months. Existing expense entries are retained.</p></div></Panel><Panel title="Data backup" subtitle={cloudMode ? 'Download a copy of the shared society ledger' : 'Keep a copy of your local accounting data'}><div className="backup-actions"><button className="primary" onClick={backup}>Download full JSON backup</button>{!cloudMode && <label className="file-button">Restore JSON backup<input type="file" accept="application/json" onChange={e=>restore(e.target.files?.[0])}/></label>}<p className="muted">{cloudMode ? 'Shared data is stored in the society database. Database permissions control each member access; use provider backups plus periodic exports.' : 'This starter version stores information in the current browser only. Export backups regularly.'}</p></div></Panel>{canCleanupExpenses && <Panel title="Clear expense records" subtitle="Reset the ledger before testing another spreadsheet import"><div className="backup-actions cleanup-panel"><p className="cleanup-warning">This permanently removes all {expenses.length} expense record{expenses.length === 1 ? '' : 's'} from the ledger. Download a backup first. Audit history and society settings are retained.</p><label className="cleanup-confirm-label">Type <strong>CLEAR ALL EXPENSES</strong> to enable this action<input value={cleanupPhrase} onChange={e=>{setCleanupPhrase(e.target.value);setCleanupMessage('');}} autoComplete="off" spellCheck={false} placeholder="CLEAR ALL EXPENSES" disabled={cleanupBusy}/></label><button className="secondary danger" type="button" disabled={cleanupBusy || !expenses.length || cleanupPhrase.trim() !== 'CLEAR ALL EXPENSES'} onClick={() => void clearExpenseData()}>{cleanupBusy ? 'Clearing expenses…' : `Clear ${expenses.length} expense${expenses.length === 1 ? '' : 's'}`}</button><p className="import-status" role="status" aria-live="polite">{cleanupMessage}</p></div></Panel>}</div>}
       <footer>GREEN HILLS MEGA CITY · TOGETHER WE GROW, TOGETHER WE LIVE · {cloudConfigured ? 'Shared member portal' : 'Local browser app'} · Verify figures before transfers.</footer>
     </main>
   </div>;

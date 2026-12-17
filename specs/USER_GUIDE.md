@@ -86,7 +86,7 @@ Open **Settings & backup** to see current flat counts. Only an administrator can
 ## 8. Backups
 
 - **Local mode:** use **Download full JSON backup** to save expenses and block configuration. **Restore JSON backup** replaces current local data; verify the file before restoring. **Clear all expense data** is destructive and asks for confirmation.
-- **Hosted mode:** **Download full JSON backup** exports the shared ledger. Restore and clear controls are disabled. Database backups must also be configured and managed through Supabase; verify that backups can be restored.
+- **Hosted mode:** **Download full JSON backup** exports the shared ledger. Administrators can use **Clear expense records** to reset the expense ledger before testing another spreadsheet import. Download a backup first and type `CLEAR ALL EXPENSES` to confirm. This removes all expense records, retains the audit history and society settings, and cannot be undone from the app. Database backups must also be configured and managed through Supabase; verify that backups can be restored.
 
 Store backup files in a society-controlled location with access limited to trusted representatives. Do not email or post financial exports in a public channel.
 
