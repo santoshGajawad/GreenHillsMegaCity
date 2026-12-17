@@ -84,24 +84,41 @@ async function authRequest(path: string, body: unknown, accessToken?: string) {
 }
 
 function toSession(data: any): CloudSession {
-  const session = {
-    access_token: data.access_token,
-    refresh_token: data.refresh_token,
-    expires_at: Math.floor(Date.now() / 1000) + Number(data.expires_in || 3600),
-    user: { id: data.user?.id, email: typeof data.user?.email === 'string' ? data.user.email : undefined },
+  // GoTrue's password grant normally returns a flat session object. Accept the
+  // SDK-style { session, user } envelope too, in case a proxy/wrapper supplied it.
+  const authSession = data?.session && typeof data.session === 'object' ? data.session : data;
+  const authUser = data?.user ?? authSession?.user;
+  const now = Math.floor(Date.now() / 1000);
+  const suppliedExpiresAt = Number(authSession?.expires_at ?? data?.expires_at);
+  const expiresIn = Number(authSession?.expires_in ?? data?.expires_in);
+  const expiresAt = Number.isFinite(suppliedExpiresAt) && suppliedExpiresAt > now
+    ? suppliedExpiresAt
+    : now + (Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 3600);
+  const sessionCandidate: unknown = {
+    access_token: authSession?.access_token ?? data?.access_token,
+    refresh_token: authSession?.refresh_token ?? data?.refresh_token,
+    expires_at: expiresAt,
+    user: { id: authUser?.id, email: typeof authUser?.email === 'string' ? authUser.email : undefined },
   };
-  if (!isValidSession(session)) {
+  if (!isValidSession(sessionCandidate)) {
+    const fields = sessionCandidate as Record<string, any>;
+    const user = fields.user as Record<string, unknown> | undefined;
+    const missing = [
+      !(typeof fields.access_token === 'string' && fields.access_token.length > 20) && 'access token',
+      !(typeof fields.refresh_token === 'string' && fields.refresh_token.length > 20) && 'refresh token',
+      !(typeof user?.id === 'string' && user.id.length > 0) && 'user ID',
+    ].filter(Boolean);
     // Log only shape metadata; authentication tokens and account details are sensitive.
     console.error('Supabase password grant returned an incomplete session', {
       responseFields: data && typeof data === 'object' ? Object.keys(data) : [],
-      hasAccessToken: typeof data?.access_token === 'string' && data.access_token.length > 20,
-      hasRefreshToken: typeof data?.refresh_token === 'string' && data.refresh_token.length > 20,
-      hasUserId: typeof data?.user?.id === 'string' && data.user.id.length > 0,
-      hasExpiry: Number.isFinite(Number(data?.expires_in)) || Number.isFinite(Number(data?.expires_at)),
+      sessionFields: authSession && typeof authSession === 'object' ? Object.keys(authSession) : [],
+      hasAccessToken: typeof fields.access_token === 'string' && fields.access_token.length > 20,
+      hasRefreshToken: typeof fields.refresh_token === 'string' && fields.refresh_token.length > 20,
+      hasUserId: typeof user?.id === 'string' && user.id.length > 0,
     });
-    throw new Error('The authentication response was incomplete. Please sign in again.');
+    throw new Error(`AUTH_SESSION_FIELDS_MISSING:${missing.join(', ') || 'unknown fields'}`);
   }
-  return session;
+  return sessionCandidate;
 }
 
 function describeSignInFailure(error: unknown): string {
@@ -110,6 +127,10 @@ function describeSignInFailure(error: unknown): string {
   const code = (failure?.code || '').toLowerCase();
   const status = failure?.status;
 
+  if (failure?.message?.startsWith('AUTH_SESSION_FIELDS_MISSING:')) {
+    const missing = failure.message.slice('AUTH_SESSION_FIELDS_MISSING:'.length);
+    return `Supabase accepted the sign-in request, but its response is missing ${missing}. Ask the administrator to check the Auth response and project settings.`;
+  }
   if (failure?.name === 'AuthInvalidTokenResponseError' || message.includes('auth session or user missing') || message.includes('authentication response was incomplete')) {
     return 'Supabase did not return a complete sign-in session. Ask the administrator to verify Email/Password sign-in, confirm this account is active, and check the Supabase Auth logs and deployment project settings.';
   }
