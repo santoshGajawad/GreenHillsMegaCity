@@ -1,5 +1,4 @@
 /// <reference types="vite/client" />
-import { getSupabaseClient } from './lib/supabaseClient';
 import { supabaseConfigError, supabaseConfigured, supabasePublishableKey, supabaseUrl } from './lib/supabaseConfig';
 
 export type CloudSession = {
@@ -91,7 +90,17 @@ function toSession(data: any): CloudSession {
     expires_at: Math.floor(Date.now() / 1000) + Number(data.expires_in || 3600),
     user: { id: data.user?.id, email: typeof data.user?.email === 'string' ? data.user.email : undefined },
   };
-  if (!isValidSession(session)) throw new Error('The authentication response was incomplete. Please sign in again.');
+  if (!isValidSession(session)) {
+    // Log only shape metadata; authentication tokens and account details are sensitive.
+    console.error('Supabase password grant returned an incomplete session', {
+      responseFields: data && typeof data === 'object' ? Object.keys(data) : [],
+      hasAccessToken: typeof data?.access_token === 'string' && data.access_token.length > 20,
+      hasRefreshToken: typeof data?.refresh_token === 'string' && data.refresh_token.length > 20,
+      hasUserId: typeof data?.user?.id === 'string' && data.user.id.length > 0,
+      hasExpiry: Number.isFinite(Number(data?.expires_in)) || Number.isFinite(Number(data?.expires_at)),
+    });
+    throw new Error('The authentication response was incomplete. Please sign in again.');
+  }
   return session;
 }
 
@@ -126,52 +135,11 @@ function describeSignInFailure(error: unknown): string {
 
 export async function signIn(email: string, password: string) {
   if (!cloudConfigured) throw new Error(supabaseConfigError || 'Shared sign-in is not configured.');
-  let supabase;
   try {
-    supabase = await getSupabaseClient();
-  } catch (error) {
-    throw new Error(describeSignInFailure(error));
-  }
-  if (!supabase) throw new Error(supabaseConfigError || 'Shared sign-in is not configured.');
-
-  try {
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) throw error;
-    const authSession = data.session;
-    const authUser = data.user || authSession?.user;
-    if (!authSession || !authUser?.id) {
-      console.error('Incomplete Supabase sign-in response', {
-        hasSession: Boolean(authSession),
-        hasUser: Boolean(authUser),
-        responseFields: data && typeof data === 'object' ? Object.keys(data) : [],
-        sessionFields: authSession && typeof authSession === 'object' ? Object.keys(authSession) : [],
-      });
-      throw new Error('The authentication response was incomplete.');
-    }
-    const now = Math.floor(Date.now() / 1000);
-    const suppliedExpiresAt = Number(authSession.expires_at);
-    const expiresIn = Number(authSession.expires_in);
-    const expiresAt = Number.isFinite(suppliedExpiresAt) && suppliedExpiresAt > now
-      ? suppliedExpiresAt
-      : now + (Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 3600);
-    const sessionCandidate: unknown = {
-      access_token: authSession.access_token,
-      refresh_token: authSession.refresh_token,
-      expires_at: expiresAt,
-      user: { id: authUser.id, email: typeof authUser.email === 'string' ? authUser.email : undefined },
-    };
-    if (!isValidSession(sessionCandidate)) {
-      const fields = sessionCandidate as Record<string, any>;
-      const candidateUser = fields.user as Record<string, unknown> | undefined;
-      console.error('Supabase sign-in returned an invalid session shape', {
-        hasAccessToken: typeof fields.access_token === 'string' && fields.access_token.length > 20,
-        hasRefreshToken: typeof fields.refresh_token === 'string' && fields.refresh_token.length > 20,
-        hasUserId: typeof candidateUser?.id === 'string' && candidateUser.id.length > 0,
-        hasValidExpiry: Number.isFinite(fields.expires_at) && Number(fields.expires_at) > now,
-      });
-      throw new Error('The authentication response was incomplete.');
-    }
-    return sessionCandidate;
+    // Use Supabase's documented password grant response directly. The auth SDK
+    // was rejecting successful token responses before the app could normalize
+    // them into its tab-scoped session format.
+    return toSession(await authRequest('token?grant_type=password', { email, password }));
   } catch (error) {
     throw new Error(describeSignInFailure(error));
   }
