@@ -1,6 +1,6 @@
 # Public member portal deployment
 
-Recommended layout: Cloudflare Pages serves the static React application; Supabase provides PostgreSQL, password sign-in, and database row-level security. The browser uses only the Supabase project URL and publishable key. **Never put a `service_role` key in `VITE_*` variables or frontend source.**
+Recommended layout for this repository: GitHub Pages serves the static React application; Supabase provides PostgreSQL, password sign-in, and database row-level security. The browser uses only the Supabase project URL and publishable key. **Never put a `service_role` key in `VITE_*` variables or frontend source.**
 
 ## 1. Create the Supabase project
 
@@ -39,17 +39,27 @@ Then run `npm install`, `npm run build`, and `npm run preview`. Keep `VITE_APP_M
 
 ## 3. Deploy the website
 
-1. Push this repository to a private GitHub repository controlled by the society.
-2. In Cloudflare Pages, create a project from that repository. Use build command `npm run build` and output directory `dist`.
-3. Add the three variables above in the Pages project's **Settings → Environment variables** for Production (and Preview only if you want test deployments connected to a separate test database).
-4. Trigger a new production deployment after adding the variables. Set Supabase Auth's Site URL to the resulting `https://<project>.pages.dev` address and add it to allowed redirect URLs.
-5. The Cloudflare Pages `*.pages.dev` URL is the member endpoint to share after a successful deploy. Add a custom domain later if desired.
+This repository includes `.github/workflows/deploy-pages.yml`. A push to `main` builds the Vite app with `VITE_APP_MODE=cloud` and publishes `dist` to GitHub Pages. For a Free GitHub account, the repository must be public for Pages to be available.
+
+1. In **Repository > Settings > Secrets and variables > Actions > Variables**, add:
+   - `VITE_SUPABASE_URL`: the Supabase Project URL.
+   - `VITE_SUPABASE_PUBLISHABLE_KEY`: the Supabase publishable key (or legacy anon key).
+2. In **Repository > Settings > Pages**, set the build/deployment source to **GitHub Actions**.
+3. Push or merge a commit to `main`, or manually run **Actions > Build and deploy member portal > Run workflow**.
+4. Wait for the build and deploy jobs to finish successfully. The project site URL is `https://santoshgajawad.github.io/GreenHillsMegaCity/`.
+5. In Supabase **Authentication > URL Configuration**, set the Site URL to that address. Add it to allowed redirect URLs if redirect-based authentication is enabled later.
+
+The publishable key is included in the built frontend and is expected to be public; database row-level security and invitation-only sign-in protect records. Never put a Supabase `service_role` key in repository variables, `VITE_*` variables, or frontend source.
+
+## 4. Apply the database migration
+
+The repository's Supabase GitHub integration must have **Deploy to production** enabled for the `main` branch to apply new SQL migrations automatically. Otherwise run `supabase/migrations/202612170001_shared_finance.sql` once in the Supabase SQL Editor. Confirm that the `expenses`, `app_members`, and `society_config` tables exist before inviting members. If the migration fails, review the Supabase integration's deployment logs or SQL Editor error before publishing the portal.
 
 ## Data, permissions, and launch checklist
 
 - Data is stored in a shared PostgreSQL ledger; logged-in members have read access. RLS enforces permissions server-side. Expense inserts, changes, and deletions are written to `expense_audit_log` by a database trigger.
 - Money is stored as integer paise. Existing local browser data does not automatically transfer to Supabase. Before loading real records, compare an approved import with the spreadsheet, keep a JSON/CSV export, and have the treasurer verify settlement reports.
-- Never use a live finance database for Cloudflare Preview deployments. Use a separate test Supabase project or leave preview builds unconfigured.
+- The Pages workflow runs on `main` and is configured for the production Supabase project. Do not add pull-request deployments that use the live finance database; use a separate test project for previews.
 - Use HTTPS, invite only known members, enforce strong passwords, and remove departed members by setting `active = false` in `app_members`.
 - Supabase Free projects may pause after inactivity and do not have automatic daily backups. For a finance ledger, use a paid plan with backups and periodically download and verify an export. Check current provider pricing before signup.
 - This setup does not yet include password reset/MFA, an in-app user administration page, audit history browsing, tested restore automation, or a separate server API. Do not treat deployment as ready for real accounting until the treasurer verifies the import and backup/restore process.

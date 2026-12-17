@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { supabase } from './lib/supabaseClient';
+import { getSupabaseClient } from './lib/supabaseClient';
 
 export type CloudSession = {
   access_token: string;
@@ -41,6 +41,7 @@ function toSession(data: any): CloudSession {
 }
 
 export async function signIn(email: string, password: string) {
+  const supabase = await getSupabaseClient();
   if (!supabase) throw new Error('Supabase URL and publishable key are not configured.');
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) throw error;
