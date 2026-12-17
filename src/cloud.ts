@@ -240,7 +240,14 @@ export async function api<T>(path: string, session: CloudSession, options: Reque
     const detail = await response.json().catch(() => ({}));
     throw new Error(friendlyApiError(response.status, detail));
   }
-  return (response.status === 204 ? null : response.json()) as Promise<T>;
+  if (response.status === 204) return null as T;
+  const responseBody = await response.text();
+  if (!responseBody.trim()) return null as T;
+  try {
+    return JSON.parse(responseBody) as T;
+  } catch {
+    throw new Error('The shared ledger returned an unreadable response. No import confirmation was received; reload the page and check the expense list before retrying.');
+  }
 }
 
 export type MemberRole = 'admin' | 'treasurer' | 'member';
