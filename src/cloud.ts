@@ -95,44 +95,60 @@ function toSession(data: any): CloudSession {
   return session;
 }
 
+function describeSignInFailure(error: unknown): string {
+  const failure = error as { name?: string; message?: string; status?: number; code?: string };
+  const message = (failure?.message || '').toLowerCase();
+  const code = (failure?.code || '').toLowerCase();
+  const status = failure?.status;
+
+  if (status === 429) return 'Too many sign-in attempts. Wait a while, then try again.';
+  if (code === 'invalid_api_key' || /invalid api key/.test(message)) {
+    return 'Supabase rejected the website key. The administrator must check the hosting publishable key.';
+  }
+  if (status === 400 || status === 401 || code === 'invalid_credentials') {
+    return 'Email or password is incorrect, or this account has not been created by the society administrator.';
+  }
+  if (failure?.name === 'TypeError' && /dynamically imported module|module script/i.test(message)) {
+    return 'The sign-in module did not load. Hard-refresh this page and try again.';
+  }
+  if (status && status >= 500 || failure?.name === 'AuthRetryableFetchError' ||
+      ['TypeError', 'AbortError', 'NetworkError'].includes(failure?.name || '') ||
+      /failed to fetch|load failed|network|timed out|connection/i.test(message)) {
+    return 'The browser could not complete the Supabase sign-in request. The Supabase endpoint is responding; check the account, password, and email confirmation.';
+  }
+  if (message.includes('authentication response was incomplete')) {
+    return 'Supabase returned an incomplete sign-in response. Ask the administrator to check the Auth service configuration.';
+  }
+
+  // Log only error metadata; never log an email, password, or token.
+  console.error('Green Hills sign-in failure', { name: failure?.name || 'unknown', status: status || null, code: code || null });
+  return `Sign-in could not be completed (AUTH-${status || failure?.name || 'UNKNOWN'}). Ask the administrator to check Supabase Auth and the browser console.`;
+}
+
 export async function signIn(email: string, password: string) {
   if (!cloudConfigured) throw new Error(supabaseConfigError || 'Shared sign-in is not configured.');
+  let supabase;
   try {
-    const supabase = await getSupabaseClient();
-    if (!supabase) throw new Error(supabaseConfigError || 'Shared sign-in is not configured.');
+    supabase = await getSupabaseClient();
+  } catch (error) {
+    throw new Error(describeSignInFailure(error));
+  }
+  if (!supabase) throw new Error(supabaseConfigError || 'Shared sign-in is not configured.');
+
+  try {
     const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) {
-      const status = (error as typeof error & { status?: number }).status;
-      if (status === 429) throw new Error('Too many sign-in attempts. Wait a while, then try again.');
-      if (status === 400 || status === 401 || error.code === 'invalid_credentials') {
-        throw new Error('Unable to sign in: email or password is incorrect, or this account has not been created by the society administrator.');
-      }
-      if (status && status >= 500) throw new Error('Could not reach Supabase sign-in. Check that the Supabase project is active.');
-      throw new Error('Sign-in could not be completed. Check the hosted Supabase settings and try again.');
-    }
-    if (!data.session || !data.user) throw new Error('Unable to sign in. Please try again.');
+    if (error) throw error;
+    if (!data.session || !data.user) throw new Error('The authentication response was incomplete.');
     const session = {
       access_token: data.session.access_token,
       refresh_token: data.session.refresh_token,
       expires_at: data.session.expires_at || Math.floor(Date.now() / 1000) + data.session.expires_in,
       user: { id: data.user.id, email: data.user.email },
     };
-    if (!isValidSession(session)) throw new Error('The authentication response was incomplete. Please sign in again.');
+    if (!isValidSession(session)) throw new Error('The authentication response was incomplete.');
     return session;
   } catch (error) {
-    if (error instanceof Error && (error.message.startsWith('Unable to sign in') || error.message.startsWith('Too many sign-in') || error.message.startsWith('Could not reach Supabase') || error.message.startsWith('Sign-in could not'))) throw error;
-    const failure = error as { name?: string; message?: string; status?: number; code?: string };
-    if (failure.status === 429) throw new Error('Too many sign-in attempts. Wait a while, then try again.');
-    if (failure.status === 400 || failure.status === 401 || failure.code === 'invalid_credentials') {
-      throw new Error('Email or password is incorrect, or this account has not been created by the society administrator.');
-    }
-    if (failure.name === 'TypeError' && /dynamically imported module|module script/i.test(failure.message || '')) {
-      throw new Error('The sign-in module did not load. Refresh the page; if this continues, the latest deployment may still be updating.');
-    }
-    if (failure.name === 'AuthRetryableFetchError' || /failed to fetch|network|timed out/i.test(failure.message || '')) {
-      throw new Error('Could not reach Supabase sign-in. Check that the Supabase project is active and that the hosted URL and publishable key are correct.');
-    }
-    throw new Error('Sign-in is temporarily unavailable. Please try again later.');
+    throw new Error(describeSignInFailure(error));
   }
 }
 
