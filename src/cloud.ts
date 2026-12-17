@@ -101,6 +101,9 @@ function describeSignInFailure(error: unknown): string {
   const code = (failure?.code || '').toLowerCase();
   const status = failure?.status;
 
+  if (failure?.name === 'AuthInvalidTokenResponseError' || message.includes('auth session or user missing') || message.includes('authentication response was incomplete')) {
+    return 'Supabase did not return a complete sign-in session. Ask the administrator to verify Email/Password sign-in, confirm this account is active, and check the Supabase Auth logs and deployment project settings.';
+  }
   if (status === 429) return 'Too many sign-in attempts. Wait a while, then try again.';
   if (code === 'invalid_api_key' || /invalid api key/.test(message)) {
     return 'Supabase rejected the website key. The administrator must check the hosting publishable key.';
@@ -116,10 +119,6 @@ function describeSignInFailure(error: unknown): string {
       /failed to fetch|load failed|network|timed out|connection/i.test(message)) {
     return 'The browser could not complete the Supabase sign-in request. The Supabase endpoint is responding; check the account, password, and email confirmation.';
   }
-  if (message.includes('authentication response was incomplete')) {
-    return 'Supabase returned an incomplete sign-in response. Ask the administrator to check the Auth service configuration.';
-  }
-
   // Log only error metadata; never log an email, password, or token.
   console.error('Green Hills sign-in failure', { name: failure?.name || 'unknown', status: status || null, code: code || null });
   return `Sign-in could not be completed (AUTH-${status || failure?.name || 'UNKNOWN'}). Ask the administrator to check Supabase Auth and the browser console.`;
@@ -138,15 +137,41 @@ export async function signIn(email: string, password: string) {
   try {
     const { data, error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) throw error;
-    if (!data.session || !data.user) throw new Error('The authentication response was incomplete.');
-    const session = {
-      access_token: data.session.access_token,
-      refresh_token: data.session.refresh_token,
-      expires_at: data.session.expires_at || Math.floor(Date.now() / 1000) + data.session.expires_in,
-      user: { id: data.user.id, email: typeof data.user.email === 'string' ? data.user.email : undefined },
+    const authSession = data.session;
+    const authUser = data.user || authSession?.user;
+    if (!authSession || !authUser?.id) {
+      console.error('Incomplete Supabase sign-in response', {
+        hasSession: Boolean(authSession),
+        hasUser: Boolean(authUser),
+        responseFields: data && typeof data === 'object' ? Object.keys(data) : [],
+        sessionFields: authSession && typeof authSession === 'object' ? Object.keys(authSession) : [],
+      });
+      throw new Error('The authentication response was incomplete.');
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const suppliedExpiresAt = Number(authSession.expires_at);
+    const expiresIn = Number(authSession.expires_in);
+    const expiresAt = Number.isFinite(suppliedExpiresAt) && suppliedExpiresAt > now
+      ? suppliedExpiresAt
+      : now + (Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 3600);
+    const sessionCandidate: unknown = {
+      access_token: authSession.access_token,
+      refresh_token: authSession.refresh_token,
+      expires_at: expiresAt,
+      user: { id: authUser.id, email: typeof authUser.email === 'string' ? authUser.email : undefined },
     };
-    if (!isValidSession(session)) throw new Error('The authentication response was incomplete.');
-    return session;
+    if (!isValidSession(sessionCandidate)) {
+      const fields = sessionCandidate as Record<string, any>;
+      const candidateUser = fields.user as Record<string, unknown> | undefined;
+      console.error('Supabase sign-in returned an invalid session shape', {
+        hasAccessToken: typeof fields.access_token === 'string' && fields.access_token.length > 20,
+        hasRefreshToken: typeof fields.refresh_token === 'string' && fields.refresh_token.length > 20,
+        hasUserId: typeof candidateUser?.id === 'string' && candidateUser.id.length > 0,
+        hasValidExpiry: Number.isFinite(fields.expires_at) && Number(fields.expires_at) > now,
+      });
+      throw new Error('The authentication response was incomplete.');
+    }
+    return sessionCandidate;
   } catch (error) {
     throw new Error(describeSignInFailure(error));
   }
