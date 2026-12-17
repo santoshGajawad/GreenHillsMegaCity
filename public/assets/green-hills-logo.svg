@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 174" role="img" aria-labelledby="title desc">
+  <title id="title">Green Hills Mega City</title>
+  <desc id="desc">Three residential towers above green hills, with the tagline Together We Grow, Together We Live.</desc>
+  <defs>
+    <linearGradient id="hill" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#57A66F"/><stop offset="1" stop-color="#174D36"/></linearGradient>
+    <linearGradient id="tower" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#F8FBF6"/><stop offset="1" stop-color="#DCE9DC"/></linearGradient>
+  </defs>
+  <g transform="translate(8 6)">
+    <path d="M20 130c22-30 52-40 83-26 22-33 55-42 87-22 27-20 60-17 82 6 18-8 38-4 53 9v38H20z" fill="url(#hill)"/>
+    <path d="M43 77h39v54H43zM48 45h29v32H48zM52 33l11-15 11 15z" fill="url(#tower)" stroke="#174D36" stroke-width="2"/>
+    <path d="M101 57h47v74h-47zM107 23h35v34h-35zM111 11l13-16 14 16z" fill="url(#tower)" stroke="#174D36" stroke-width="2"/>
+    <path d="M160 77h39v54h-39zM165 45h29v32h-29zM169 33l11-15 11 15z" fill="url(#tower)" stroke="#174D36" stroke-width="2"/>
+    <g fill="#D9B66F"><path d="M54 54h6v8h-6zm13 0h6v8h-6zM115 34h7v9h-7zm13 0h7v9h-7zM115 48h7v5h-7zm13 0h7v5h-7zM171 54h6v8h-6zm13 0h6v8h-6z"/></g>
+    <path d="M18 132h259" stroke="#D9B66F" stroke-width="4" stroke-linecap="round"/>
+  </g>
+  <g fill="#174D36">
+    <text x="300" y="72" font-family="Arial, sans-serif" font-size="31" font-weight="700" letter-spacing="1.1">GREEN HILLS</text>
+    <text x="300" y="111" font-family="Arial, sans-serif" font-size="31" font-weight="700" letter-spacing="1.1">MEGA CITY</text>
+  </g>
+  <path d="M300 126h420" stroke="#D9B66F" stroke-width="2"/>
+  <text x="300" y="151" fill="#58715F" font-family="Arial, sans-serif" font-size="14" letter-spacing="1.5">TOGETHER WE GROW, TOGETHER WE LIVE</text>
+</svg>
